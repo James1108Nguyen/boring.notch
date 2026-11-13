@@ -68,6 +68,24 @@ final class JBudsSlotTests: XCTestCase {
                     help: "Earbuds not connected", action: .showPicker))
         }
 
+        // A disconnected or unknown state beats a stale pending target.
+        for pendingState in [nil, disconnected] {
+            XCTAssertEqual(
+                make(.running, pendingState, pending: .anc),
+                JBudsSlotPresentation(
+                    hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                    help: "Earbuds not connected", action: .showPicker))
+        }
+
+        // Connected with a mode this app does not know: the earbuds glyph, "Earbuds".
+        var unknownMode = connected
+        unknownMode.noiseMode = 9
+        XCTAssertEqual(
+            make(.running, unknownMode),
+            JBudsSlotPresentation(
+                hidden: false, symbol: "airpods.pro", dimmed: false, pulsing: false,
+                help: "Earbuds", action: .showPicker))
+
         // Pending: the target's glyph, pulsing, never the old mode as current.
         XCTAssertEqual(
             make(.running, connected, pending: .ambient),
