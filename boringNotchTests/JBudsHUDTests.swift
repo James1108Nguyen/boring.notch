@@ -14,10 +14,19 @@ import XCTest
 
 final class JBudsHUDTests: XCTestCase {
     func testSneakPeekAllowedBypassesOSDReplacementForEarbudsOnly() {
-        XCTAssertTrue(BoringViewCoordinator.sneakPeekAllowed(type: .earbuds, osdReplacement: false))
-        XCTAssertFalse(BoringViewCoordinator.sneakPeekAllowed(type: .volume, osdReplacement: false))
-        XCTAssertTrue(BoringViewCoordinator.sneakPeekAllowed(type: .music, osdReplacement: false))
-        XCTAssertTrue(BoringViewCoordinator.sneakPeekAllowed(type: .volume, osdReplacement: true))
+        // SneakContentType is not CaseIterable, so every case is listed.
+        let all: [SneakContentType] = [
+            .brightness, .volume, .backlight, .music, .mic, .battery, .download, .earbuds,
+        ]
+        let bypass: Set<SneakContentType> = [.music, .earbuds]
+        for type in all {
+            XCTAssertEqual(
+                BoringViewCoordinator.sneakPeekAllowed(type: type, osdReplacement: false),
+                bypass.contains(type), "\(type) with osdReplacement off")
+            XCTAssertTrue(
+                BoringViewCoordinator.sneakPeekAllowed(type: type, osdReplacement: true),
+                "\(type) with osdReplacement on")
+        }
     }
 
     func testInlineWingWidthOnlyWidensEarbuds() {
@@ -43,6 +52,9 @@ final class JBudsHUDTests: XCTestCase {
         XCTAssertEqual(JBudsHUD.title(forValue: 1), "Noise Cancellation")
         XCTAssertEqual(JBudsHUD.title(forValue: 2), "Transparency")
         XCTAssertEqual(JBudsHUD.title(forValue: 7), "Earbuds")
+        XCTAssertEqual(JBudsHUD.title(forValue: .nan), "Earbuds")
+        XCTAssertEqual(JBudsHUD.title(forValue: .infinity), "Earbuds")
+        XCTAssertEqual(JBudsHUD.title(forValue: -.infinity), "Earbuds")
     }
 
     func testBatteryText() {
@@ -52,6 +64,9 @@ final class JBudsHUDTests: XCTestCase {
         XCTAssertEqual(
             JBudsHUD.batteryText(JBudsState(connected: true, batteryLeft: nil, batteryRight: 96)),
             "R 96")
+        XCTAssertEqual(
+            JBudsHUD.batteryText(JBudsState(connected: true, batteryLeft: 100, batteryRight: nil)),
+            "L 100")
         XCTAssertEqual(JBudsHUD.batteryText(JBudsState(connected: true)), "")
         XCTAssertEqual(JBudsHUD.batteryText(nil), "")
     }

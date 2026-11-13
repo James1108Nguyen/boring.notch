@@ -39,7 +39,8 @@ enum JBudsHUD {
     /// The mode label for the HUD's `value` (the mode's raw value), or
     /// "Earbuds" for a value that is no mode.
     static func title(forValue value: CGFloat) -> String {
-        JBudsNoiseMode(rawValue: Int(value))?.label ?? "Earbuds"
+        guard value.isFinite else { return "Earbuds" }
+        return JBudsNoiseMode(rawValue: Int(value))?.label ?? "Earbuds"
     }
 
     /// "L 100 · R 100", "R 96" when the left is unknown, "" when both are.
