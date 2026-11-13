@@ -1,0 +1,279 @@
+//
+//  JBudsManagerTests.swift
+//  boringNotchTests
+//
+
+import Defaults
+import XCTest
+
+@testable import boringNotch
+
+// MARK: - Fakes
+
+private final class FakeToken {}
+
+@MainActor
+private final class EventLog {
+    var events: [String] = []
+}
+
+@MainActor
+private final class FakeTransport: JBudsTransport {
+    let log: EventLog
+    private(set) var posts: [String] = []
+    private(set) var cancelled: [ObjectIdentifier] = []
+    private var handlers: [ObjectIdentifier: @MainActor @Sendable (String) -> Void] = [:]
+    private var issued: [FakeToken] = []
+
+    init(log: EventLog) { self.log = log }
+
+    var liveObserverCount: Int { handlers.count }
+    var allTokensCancelled: Bool {
+        issued.allSatisfy { cancelled.contains(ObjectIdentifier($0)) }
+    }
+
+    func post(_ json: String) {
+        posts.append(json)
+        log.events.append("transport.post:\(Self.command(of: json))")
+    }
+
+    func observe(_ handler: @escaping @MainActor @Sendable (String) -> Void) -> AnyObject {
+        let token = FakeToken()
+        issued.append(token)
+        handlers[ObjectIdentifier(token)] = handler
+        log.events.append("transport.observe")
+        return token
+    }
+
+    func cancel(_ token: AnyObject) {
+        cancelled.append(ObjectIdentifier(token))
+        handlers[ObjectIdentifier(token)] = nil
+    }
+
+    /// Delivers a message as if J-Buds had posted it.
+    func deliver(_ json: String) {
+        for handler in Array(handlers.values) { handler(json) }
+    }
+
+    static func request(_ json: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) ?? [:]
+    }
+
+    static func command(of json: String) -> String {
+        request(json)["command"] as? String ?? "?"
+    }
+
+    var lastRequest: [String: Any] { posts.last.map(Self.request) ?? [:] }
+    var lastUUID: String { lastRequest["uuid"] as? String ?? "" }
+}
+
+@MainActor
+private final class FakeLocator: JBudsAppLocator {
+    let log: EventLog
+    let isInstalled = true
+    var isRunning = true
+    private var handlers: [ObjectIdentifier: @MainActor @Sendable (Bool) -> Void] = [:]
+    private var issued: [FakeToken] = []
+
+    init(log: EventLog) { self.log = log }
+
+    var liveObserverCount: Int { handlers.count }
+    var allTokensCancelled: Bool { !issued.isEmpty && handlers.isEmpty }
+
+    func observeLaunchAndQuit(_ handler: @escaping @MainActor @Sendable (Bool) -> Void) -> [AnyObject] {
+        log.events.append("locator.observe")
+        let tokens = [FakeToken(), FakeToken()]
+        issued += tokens
+        for token in tokens { handlers[ObjectIdentifier(token)] = handler }
+        return tokens
+    }
+
+    func cancel(_ tokens: [AnyObject]) {
+        for token in tokens { handlers[ObjectIdentifier(token)] = nil }
+    }
+
+    func open() {}
+
+    func launch() {
+        isRunning = true
+        for handler in Array(handlers.values) { handler(true) }
+    }
+
+    func quit() {
+        isRunning = false
+        for handler in Array(handlers.values) { handler(false) }
+    }
+}
+
+// MARK: - Tests
+
+@MainActor
+final class JBudsManagerTests: XCTestCase {
+    private var savedIntegration = false
+    private var savedShowHUD = true
+
+    private var log: EventLog!
+    private var transport: FakeTransport!
+    private var locator: FakeLocator!
+    private var manager: JBudsManager!
+    private var hudCalls: [JBudsNoiseMode] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        savedIntegration = Defaults[.jbudsIntegration]
+        savedShowHUD = Defaults[.jbudsShowHUD]
+        // The host app's own manager follows this key, so leave it off: only
+        // the disabled test goes through applySetting(), the rest call start().
+        Defaults[.jbudsIntegration] = false
+        Defaults[.jbudsShowHUD] = true
+        hudCalls = []
+        makeManager()
+    }
+
+    override func tearDown() async throws {
+        manager?.stop()
+        manager = nil
+        Defaults[.jbudsIntegration] = savedIntegration
+        Defaults[.jbudsShowHUD] = savedShowHUD
+        try await super.tearDown()
+    }
+
+    private func makeManager(replyTimeout: ((JBudsRequest) -> TimeInterval)? = nil) {
+        log = EventLog()
+        transport = FakeTransport(log: log)
+        locator = FakeLocator(log: log)
+        let hud: @MainActor (JBudsNoiseMode) -> Void = { [unowned self] mode in
+            self.hudCalls.append(mode)
+        }
+        if let replyTimeout {
+            manager = JBudsManager(
+                transport: transport, locator: locator, replyTimeout: replyTimeout, hud: hud)
+        } else {
+            manager = JBudsManager(transport: transport, locator: locator, hud: hud)
+        }
+    }
+
+    private func stateJSON(
+        mode: Int = 1, connected: Bool = true, pending: Bool = false, uuid: String? = nil,
+        error: String? = nil
+    ) -> String {
+        var parts = [
+            "\"pending\":\(pending)",
+            "\"state\":{\"connected\":\(connected),\"noiseMode\":\(mode)}", "\"v\":1",
+        ]
+        if let uuid { parts.append("\"uuid\":\"\(uuid)\"") }
+        if let error { parts.append("\"error\":\"\(error)\"") }
+        return "{" + parts.joined(separator: ",") + "}"
+    }
+
+    /// Starts while running and answers the initial getState, so there is a
+    /// confirmed baseline mode.
+    private func startWithBaseline(mode: Int = 1) {
+        manager.start()
+        transport.deliver(stateJSON(mode: mode, uuid: transport.lastUUID))
+    }
+
+    func testDisabledInstallsNothing() {
+        Defaults[.jbudsIntegration] = false
+        manager.applySetting()
+        XCTAssertEqual(transport.liveObserverCount, 0)
+        XCTAssertEqual(locator.liveObserverCount, 0)
+        XCTAssertEqual(transport.posts.count, 0)
+        XCTAssertEqual(manager.availability, .disabled)
+    }
+
+    func testStartWhileRunningObservesBeforeGetState() {
+        manager.start()
+        XCTAssertEqual(
+            log.events, ["transport.observe", "locator.observe", "transport.post:getState"])
+        XCTAssertEqual(manager.availability, .running)
+    }
+
+    func testStartWhenNotRunningPostsNothing() {
+        locator.isRunning = false
+        manager.start()
+        XCTAssertEqual(manager.availability, .notRunning)
+        XCTAssertEqual(transport.posts.count, 0)
+    }
+
+    func testLaunchWaitsForReadyBroadcast() {
+        locator.isRunning = false
+        manager.start()
+        locator.launch()
+        XCTAssertEqual(transport.posts.count, 0)
+
+        transport.deliver(stateJSON(mode: 2, connected: true))
+        XCTAssertEqual(manager.state?.mode, .ambient)
+        XCTAssertEqual(manager.availability, .running)
+    }
+
+    func testSelectPostsWireNameAndSetsPending() {
+        startWithBaseline()
+        manager.select(.ambient)
+        XCTAssertEqual(transport.posts.count, 2)
+        XCTAssertEqual(transport.lastRequest["command"] as? String, "setNoiseMode")
+        XCTAssertEqual(transport.lastRequest["parameters"] as? [String: String], ["mode": "ambient"])
+        XCTAssertEqual(manager.pendingTarget, .ambient)
+    }
+
+    func testConfirmedChangeFiresHUDAndClearsPending() {
+        startWithBaseline(mode: 1)
+        manager.select(.ambient)
+        // J-Buds first announces the change in flight, then the confirmation.
+        transport.deliver(stateJSON(mode: 1, pending: true))
+        XCTAssertEqual(manager.pendingTarget, .ambient)
+        XCTAssertTrue(hudCalls.isEmpty)
+
+        transport.deliver(stateJSON(mode: 2))
+        XCTAssertEqual(hudCalls, [.ambient])
+        XCTAssertNil(manager.pendingTarget)
+    }
+
+    func testHUDSuppressedWhenSettingOff() {
+        Defaults[.jbudsShowHUD] = false
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(mode: 2))
+        XCTAssertTrue(hudCalls.isEmpty)
+        XCTAssertEqual(manager.state?.mode, .ambient)
+    }
+
+    func testNoReplyTimesOut() async throws {
+        makeManager(replyTimeout: { _ in 0.1 })
+        manager.start()
+        manager.select(.ambient)
+        XCTAssertEqual(manager.pendingTarget, .ambient)
+        XCTAssertNil(manager.lastError)
+
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(manager.lastError, "J-Buds did not answer")
+        XCTAssertNil(manager.pendingTarget)
+    }
+
+    func testQuitClearsStateAndPending() {
+        startWithBaseline(mode: 1)
+        manager.select(.ambient)
+        locator.quit()
+        XCTAssertNil(manager.state)
+        XCTAssertNil(manager.pendingTarget)
+        XCTAssertEqual(manager.availability, .notRunning)
+    }
+
+    func testStopCancelsObservers() {
+        manager.start()
+        manager.stop()
+        XCTAssertTrue(transport.allTokensCancelled)
+        XCTAssertEqual(transport.liveObserverCount, 0)
+        XCTAssertTrue(locator.allTokensCancelled)
+        XCTAssertEqual(locator.liveObserverCount, 0)
+    }
+
+    func testNothingPostedWhenNotRunning() {
+        locator.isRunning = false
+        manager.start()
+        manager.select(.off)
+        manager.refresh()
+        manager.showPanel()
+        XCTAssertEqual(transport.posts.count, 0)
+        XCTAssertNil(manager.pendingTarget)
+    }
+}

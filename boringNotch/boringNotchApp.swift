@@ -181,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             windowManager.cleanup()
         }
         BetterDisplayManager.shared.stopObserving()
+        MainActor.assumeIsolated { JBudsManager.shared.stop() }
         LunarManager.shared.stopListening()
         LunarManager.shared.configureLunarOSD(hide: false)
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
@@ -355,6 +356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // make sure OSD subsystems are in the right state now that initial
         // notch windows have been created/cleaned up
         coordinator.applyOSDSources()
+        JBudsManager.shared.applySetting()
     }
 
     private func migrateDisplayModeIfNeeded() {
