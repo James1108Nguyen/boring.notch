@@ -200,3 +200,55 @@ struct JBudsRequest: Encodable, Equatable, Sendable {
         return String(data: data, encoding: .utf8)
     }
 }
+
+// MARK: - Inbox
+
+/// Folds incoming state messages into what the notch shows, and decides when
+/// a mode change deserves an announcement (the closed-notch HUD). Pure, so the
+/// rules can be tested without a notification center.
+struct JBudsInbox: Equatable {
+    enum Outcome: Equatable {
+        /// A reply to a request this app did not make; nothing changed.
+        case ignored
+        /// The state was applied. `announce` is set only when J-Buds confirmed
+        /// a different mode than the one confirmed before.
+        case updated(announce: JBudsNoiseMode?)
+    }
+
+    private(set) var state: JBudsState?
+    private(set) var pending = false
+    private(set) var lastError: String?
+    /// The last mode J-Buds confirmed while connected; nil until the first one
+    /// and after a disconnect, so a first message or a reconnect never announces.
+    private var confirmedMode: JBudsNoiseMode?
+
+    /// `ownRequestIDs` are the uuids of requests this app has posted. A reply
+    /// with any other uuid is a ledger replay for another client and can be
+    /// older than the live state, so it is dropped.
+    mutating func accept(_ message: JBudsStateMessage, ownRequestIDs: Set<String>) -> Outcome {
+        if let id = message.uuid, !ownRequestIDs.contains(id) { return .ignored }
+
+        state = message.state
+        if message.uuid == nil {
+            // Replies always carry pending: false; only broadcasts know.
+            pending = message.pending
+        } else {
+            lastError = message.errorMessage ?? message.error
+        }
+
+        guard message.state.connected else {
+            confirmedMode = nil
+            return .updated(announce: nil)
+        }
+        guard !pending, let mode = message.state.mode else { return .updated(announce: nil) }
+
+        let announce = confirmedMode.flatMap { $0 != mode ? mode : nil }
+        confirmedMode = mode
+        return .updated(announce: announce)
+    }
+
+    /// J-Buds quit: forget everything.
+    mutating func reset() {
+        self = JBudsInbox()
+    }
+}
