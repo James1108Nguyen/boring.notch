@@ -109,7 +109,6 @@ private final class FakeLocator: JBudsAppLocator {
 
 @MainActor
 final class JBudsManagerTests: XCTestCase {
-    private var savedIntegration = false
     private var savedShowHUD = true
 
     private var log: EventLog!
@@ -120,11 +119,10 @@ final class JBudsManagerTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        savedIntegration = Defaults[.jbudsIntegration]
         savedShowHUD = Defaults[.jbudsShowHUD]
-        // The host app's own manager follows this key, so leave it off: only
-        // the disabled test goes through applySetting(), the rest call start().
-        Defaults[.jbudsIntegration] = false
+        // The host app's own JBudsManager.shared follows `jbudsIntegration`, so
+        // no test touches that key or `shared`: tests drive injected managers
+        // and call applySetting(enabled:) with the flag.
         Defaults[.jbudsShowHUD] = true
         hudCalls = []
         makeManager()
@@ -133,12 +131,13 @@ final class JBudsManagerTests: XCTestCase {
     override func tearDown() async throws {
         manager?.stop()
         manager = nil
-        Defaults[.jbudsIntegration] = savedIntegration
         Defaults[.jbudsShowHUD] = savedShowHUD
         try await super.tearDown()
     }
 
-    private func makeManager(replyTimeout: ((JBudsRequest) -> TimeInterval)? = nil) {
+    private func makeManager(
+        replyTimeout: ((JBudsRequest) -> TimeInterval)? = nil, launchDelay: TimeInterval = 0.05
+    ) {
         log = EventLog()
         transport = FakeTransport(log: log)
         locator = FakeLocator(log: log)
@@ -147,9 +146,11 @@ final class JBudsManagerTests: XCTestCase {
         }
         if let replyTimeout {
             manager = JBudsManager(
-                transport: transport, locator: locator, replyTimeout: replyTimeout, hud: hud)
+                transport: transport, locator: locator, replyTimeout: replyTimeout,
+                launchDelay: launchDelay, hud: hud)
         } else {
-            manager = JBudsManager(transport: transport, locator: locator, hud: hud)
+            manager = JBudsManager(
+                transport: transport, locator: locator, launchDelay: launchDelay, hud: hud)
         }
     }
 
@@ -174,11 +175,23 @@ final class JBudsManagerTests: XCTestCase {
     }
 
     func testDisabledInstallsNothing() {
-        Defaults[.jbudsIntegration] = false
-        manager.applySetting()
+        manager.applySetting(enabled: false)
         XCTAssertEqual(transport.liveObserverCount, 0)
         XCTAssertEqual(locator.liveObserverCount, 0)
         XCTAssertEqual(transport.posts.count, 0)
+        XCTAssertEqual(manager.availability, .disabled)
+    }
+
+    func testEnablingSettingStarts() {
+        manager.applySetting(enabled: true)
+        XCTAssertEqual(transport.liveObserverCount, 1)
+        XCTAssertEqual(locator.liveObserverCount, 2)
+        XCTAssertEqual(manager.availability, .running)
+        XCTAssertEqual(transport.posts.count, 1)
+
+        manager.applySetting(enabled: false)
+        XCTAssertEqual(transport.liveObserverCount, 0)
+        XCTAssertEqual(locator.liveObserverCount, 0)
         XCTAssertEqual(manager.availability, .disabled)
     }
 
@@ -275,5 +288,82 @@ final class JBudsManagerTests: XCTestCase {
         manager.showPanel()
         XCTAssertEqual(transport.posts.count, 0)
         XCTAssertNil(manager.pendingTarget)
+    }
+
+    func testReplyCancelsDeadline() async throws {
+        makeManager(replyTimeout: { _ in 0.1 })
+        manager.start()
+        transport.deliver(stateJSON(uuid: transport.lastUUID))
+        manager.select(.ambient)
+        transport.deliver(stateJSON(mode: 2, uuid: transport.lastUUID))
+
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(manager.lastError)
+        XCTAssertNil(manager.pendingTarget)
+        XCTAssertEqual(manager.state?.mode, .ambient)
+    }
+
+    func testLateDisconnectedAfterQuitStaysNotRunning() {
+        startWithBaseline()
+        locator.quit()
+        transport.deliver(stateJSON(connected: false))
+        XCTAssertEqual(manager.availability, .notRunning)
+        XCTAssertNil(manager.state)
+    }
+
+    func testDisconnectedReadyBroadcastPromotesWhenRunning() {
+        locator.isRunning = false
+        manager.start()
+        locator.isRunning = true
+        transport.deliver(stateJSON(connected: false))
+        XCTAssertEqual(manager.availability, .running)
+    }
+
+    func testLaunchPostsDelayedGetState() async throws {
+        locator.isRunning = false
+        manager.start()
+        locator.launch()
+        XCTAssertEqual(transport.posts.count, 0)
+        XCTAssertEqual(manager.availability, .notRunning)
+
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(transport.posts.count, 1)
+        XCTAssertEqual(transport.lastRequest["command"] as? String, "getState")
+        // Its reply brings the notch back even though the ready post was missed.
+        transport.deliver(stateJSON(connected: false, uuid: transport.lastUUID))
+        XCTAssertEqual(manager.availability, .running)
+    }
+
+    func testRefreshTimeoutKeepsPendingModeChange() async throws {
+        makeManager(replyTimeout: { $0.command == "getState" ? 0.1 : 5 })
+        startWithBaseline()
+        manager.select(.ambient)
+        manager.refresh()
+
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(manager.lastError, "J-Buds did not answer")
+        XCTAssertEqual(manager.pendingTarget, .ambient)
+    }
+
+    func testTimeoutErrorSurvivesNewRequestUntilAnswered() async throws {
+        makeManager(replyTimeout: { _ in 0.1 })
+        manager.start()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(manager.lastError, "J-Buds did not answer")
+
+        manager.refresh()
+        XCTAssertEqual(manager.lastError, "J-Buds did not answer")
+        transport.deliver(stateJSON(uuid: transport.lastUUID))
+        XCTAssertNil(manager.lastError)
+    }
+
+    func testExpiredRequestLeavesLedger() async throws {
+        makeManager(replyTimeout: { _ in 0.1 })
+        manager.start()
+        let expired = transport.lastUUID
+        try await Task.sleep(for: .milliseconds(300))
+
+        transport.deliver(stateJSON(mode: 2, uuid: expired))
+        XCTAssertNil(manager.state)
     }
 }

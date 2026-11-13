@@ -105,27 +105,20 @@ final class WorkspaceJBudsAppLocator: JBudsAppLocator {
         }
     }
 
+    /// J-Buds is an agent (`LSUIElement`), and NSWorkspace posts neither
+    /// `didLaunchApplicationNotification` nor `didTerminateApplicationNotification`
+    /// for agents; Apple's documentation for both says to use key-value
+    /// observing of `runningApplications` instead. The returned token is the
+    /// observation; `cancel` invalidates it.
+    /// https://developer.apple.com/documentation/appkit/nsworkspace/didlaunchapplicationnotification
     func observeLaunchAndQuit(_ handler: @escaping @MainActor @Sendable (Bool) -> Void)
         -> [AnyObject]
     {
-        let center = NSWorkspace.shared.notificationCenter
-        func observer(_ name: Notification.Name, running: Bool) -> NSObjectProtocol {
-            center.addObserver(forName: name, object: nil, queue: .main) { notification in
-                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey]
-                    as? NSRunningApplication
-                guard app?.bundleIdentifier == JBudsBridgeNames.appBundleID else { return }
-                MainActor.assumeIsolated { handler(running) }
-            }
-        }
-        return [
-            observer(NSWorkspace.didLaunchApplicationNotification, running: true),
-            observer(NSWorkspace.didTerminateApplicationNotification, running: false),
-        ]
+        [RunningObservation(initiallyRunning: isRunning, handler: handler)]
     }
 
     func cancel(_ tokens: [AnyObject]) {
-        let center = NSWorkspace.shared.notificationCenter
-        for case let token as NSObjectProtocol in tokens { center.removeObserver(token) }
+        for case let token as RunningObservation in tokens { token.invalidate() }
     }
 
     func open() {
@@ -138,6 +131,47 @@ final class WorkspaceJBudsAppLocator: JBudsAppLocator {
                     .error("open J-Buds failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+}
+
+/// KVO on `NSWorkspace.runningApplications`, reduced to J-Buds' running state:
+/// the handler fires only when that state flips.
+@MainActor
+private final class RunningObservation {
+    private var lastRunning: Bool
+    private var isInvalidated = false
+    private var observation: NSKeyValueObservation?
+    private let handler: @MainActor @Sendable (Bool) -> Void
+
+    init(initiallyRunning: Bool, handler: @escaping @MainActor @Sendable (Bool) -> Void) {
+        lastRunning = initiallyRunning
+        self.handler = handler
+        observation = NSWorkspace.shared.observe(\.runningApplications, options: [.new]) {
+            [weak self] _, _ in
+            // The change may be delivered on any thread; evaluate on main.
+            let observer = self
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { observer?.check() }
+            }
+        }
+    }
+
+    func invalidate() {
+        isInvalidated = true
+        observation?.invalidate()
+        observation = nil
+    }
+
+    private func check() {
+        guard !isInvalidated else { return }
+        let running = NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier == JBudsBridgeNames.appBundleID
+        }
+        guard running != lastRunning else { return }
+        lastRunning = running
+        Logger(subsystem: "theboringteam.boringnotch", category: "jbuds")
+            .notice("jbuds app running=\(running, privacy: .public)")
+        handler(running)
     }
 }
 
@@ -168,6 +202,9 @@ final class JBudsManager {
     var lastError: String? { inbox.lastError ?? (requestTimedOut ? Self.timeoutMessage : nil) }
 
     let replyTimeout: (JBudsRequest) -> TimeInterval
+    /// How long after J-Buds launches the notch asks for its state, in case the
+    /// ready broadcast was missed.
+    let launchDelay: TimeInterval
     @ObservationIgnored private let transport: JBudsTransport
     @ObservationIgnored private let locator: JBudsAppLocator
     @ObservationIgnored private let hud: @MainActor (JBudsNoiseMode) -> Void
@@ -178,6 +215,9 @@ final class JBudsManager {
     /// uuids of requests this app posted; replies to anything else are ignored.
     @ObservationIgnored private var ownRequestIDs: Set<String> = []
     @ObservationIgnored private var deadlines: [String: Task<Void, Never>] = [:]
+    /// The mode request that set `pendingTarget`; only its timeout clears it.
+    @ObservationIgnored private var pendingRequestID: String?
+    @ObservationIgnored private var launchProbe: Task<Void, Never>?
     @ObservationIgnored private var settingCancellable: AnyCancellable?
 
     init(
@@ -187,11 +227,13 @@ final class JBudsManager {
             ["setNoiseMode", "setAncType", "setTransparencyType", "cycle"].contains($0.command)
                 ? 12 : 6
         },
+        launchDelay: TimeInterval = 1.5,
         hud: @escaping @MainActor (JBudsNoiseMode) -> Void
     ) {
         self.transport = transport
         self.locator = locator
         self.replyTimeout = replyTimeout
+        self.launchDelay = launchDelay
         self.hud = hud
     }
 
@@ -200,14 +242,16 @@ final class JBudsManager {
     /// Starts or stops from the `jbudsIntegration` setting, and from then on
     /// follows that setting. The subscription is made here, not in `init`, so a
     /// manager that was never applied (a test's) never reacts to the setting.
-    func applySetting() {
+    /// `enabled` defaults to the stored setting; it is a parameter so a test can
+    /// drive an injected manager without touching the user's real preference.
+    func applySetting(enabled: Bool = Defaults[.jbudsIntegration]) {
         if settingCancellable == nil {
             settingCancellable = Defaults.publisher(.jbudsIntegration, options: [])
                 .sink { [weak self] _ in
                     Task { @MainActor in self?.applySetting() }
                 }
         }
-        if Defaults[.jbudsIntegration] { start() } else { stop() }
+        if enabled { start() } else { stop() }
     }
 
     func start() {
@@ -251,13 +295,13 @@ final class JBudsManager {
     func select(_ mode: JBudsNoiseMode) {
         guard availability == .running else { return }
         pendingTarget = mode
-        send(.setNoiseMode(mode))
+        send(.setNoiseMode(mode), setsPending: true)
     }
 
     func cycle() {
         guard availability == .running else { return }
         pendingTarget = (pendingTarget ?? state?.mode)?.next
-        send(.cycle())
+        send(.cycle(), setsPending: true)
     }
 
     func setAncType(_ type: JBudsAncType) {
@@ -277,10 +321,14 @@ final class JBudsManager {
     }
 
     /// Posts only while J-Buds is running, and starts the reply deadline.
-    private func send(_ request: JBudsRequest) {
-        guard availability == .running, let json = request.json() else { return }
-        requestTimedOut = false
+    /// `probe` also allows it while `.notRunning` if the locator says J-Buds is
+    /// up (the launch recovery, whose reply promotes to `.running`).
+    private func send(_ request: JBudsRequest, setsPending: Bool = false, probe: Bool = false) {
+        guard availability == .running || (probe && availability == .notRunning),
+            let json = request.json()
+        else { return }
         ownRequestIDs.insert(request.uuid)
+        if setsPending { pendingRequestID = request.uuid }
         let timeout = replyTimeout(request)
         let uuid = request.uuid
         deadlines[uuid] = Task { [weak self] in
@@ -294,17 +342,25 @@ final class JBudsManager {
         transport.post(json)
     }
 
-    /// No reply in time. The uuid stays ours, so a late reply is still applied.
+    /// No reply in time. The uuid leaves the ledger, so a late reply is dropped
+    /// like any foreign one. Only the request that set `pendingTarget` clears it.
     private func expire(_ uuid: String) {
         guard deadlines.removeValue(forKey: uuid) != nil else { return }
-        requestTimedOut = true
-        pendingTarget = nil
+        ownRequestIDs.remove(uuid)
+        if availability == .running { requestTimedOut = true }
+        if uuid == pendingRequestID {
+            pendingTarget = nil
+            pendingRequestID = nil
+        }
     }
 
     // MARK: Incoming
 
     private func handle(_ json: String) {
         guard availability != .disabled, let message = JBudsStateMessage.parse(json) else { return }
+        // A disconnected broadcast that trails J-Buds' quit must not bring the
+        // notch back to `.running`. A connected one always can (J-Buds is up).
+        if availability == .notRunning, !message.state.connected, !locator.isRunning { return }
         let ours = message.uuid.map(ownRequestIDs.contains) ?? false
         Self.log.notice(
             "state received uuid=\(message.uuid ?? "broadcast", privacy: .public) mode=\(message.state.noiseMode.map(String.init) ?? "nil", privacy: .public) pending=\(message.pending, privacy: .public) ours=\(ours, privacy: .public)"
@@ -317,24 +373,44 @@ final class JBudsManager {
             ownRequestIDs.remove(uuid)
             deadlines.removeValue(forKey: uuid)?.cancel()
         }
-        requestTimedOut = false
         availability = .running
         // A reply, or a broadcast that is no longer pending, settles the request.
-        if !inbox.pending { pendingTarget = nil }
+        if message.uuid != nil || !inbox.pending { requestTimedOut = false }
+        if !inbox.pending {
+            pendingTarget = nil
+            pendingRequestID = nil
+        }
         if let mode = announce, Defaults[.jbudsShowHUD] { hud(mode) }
     }
 
     private func handleLaunchOrQuit(running: Bool) {
         if running {
-            // Not ready yet: wait for the ready broadcast before posting.
+            // Not ready yet: wait for the ready broadcast. If it was missed (or
+            // dropped by the quit guard), one delayed getState recovers.
             if availability == .notInstalled { availability = .notRunning }
+            scheduleLaunchProbe()
         } else {
             forgetEverything()
             availability = .notRunning
         }
     }
 
+    private func scheduleLaunchProbe() {
+        launchProbe?.cancel()
+        let delay = launchDelay
+        launchProbe = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.isStarted, self.locator.isRunning else {
+                return
+            }
+            self.send(.getState(), probe: true)
+        }
+    }
+
     private func forgetEverything() {
+        launchProbe?.cancel()
+        launchProbe = nil
+        pendingRequestID = nil
         deadlines.values.forEach { $0.cancel() }
         deadlines = [:]
         ownRequestIDs = []
