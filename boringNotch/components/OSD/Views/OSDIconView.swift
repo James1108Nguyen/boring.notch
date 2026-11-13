@@ -39,6 +39,11 @@ struct OSDIconView: View {
                 .contentTransition(.interpolate)
                 .frame(width: 20, height: 15)
                 .foregroundStyle(.white)
+        case .earbuds:
+            Image(systemName: icon.isEmpty ? "airpods.pro" : icon)
+                .contentTransition(.interpolate)
+                .frame(width: 20, height: 15)
+                .foregroundStyle(.white)
         default:
             EmptyView()
         }

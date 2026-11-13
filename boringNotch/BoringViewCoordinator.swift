@@ -18,6 +18,7 @@ enum SneakContentType {
     case mic
     case battery
     case download
+    case earbuds
 }
 
 struct SneakPeekState {
@@ -228,15 +229,18 @@ final class BoringViewCoordinator: ObservableObject {
     // Dictionary to hold hide tasks for each screen UUID
     private var sneakPeekTasks: [String: Task<Void, Never>] = [:]
 
+    nonisolated static func sneakPeekAllowed(type: SneakContentType, osdReplacement: Bool) -> Bool {
+        type == .music || type == .earbuds || osdReplacement
+    }
+
     func toggleSneakPeek(
         status: Bool, type: SneakContentType, duration: TimeInterval = 1.5, value: CGFloat = 0,
         icon: String = "", accent: Color? = nil, targetScreenUUID: String? = nil
     ) {
-        if type != .music {
-            // close()
-            if !Defaults[.osdReplacement] {
-                return
-            }
+        // The earbuds HUD is governed by `jbudsShowHUD` (checked by the manager),
+        // not by the OSD replacement setting.
+        guard Self.sneakPeekAllowed(type: type, osdReplacement: Defaults[.osdReplacement]) else {
+            return
         }
 
         Task { @MainActor in

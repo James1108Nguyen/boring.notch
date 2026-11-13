@@ -180,10 +180,14 @@ private final class RunningObservation {
 @MainActor
 @Observable
 final class JBudsManager {
-    /// Task 5 replaces the no-op HUD with the earbuds sneak-peek event.
+    /// The HUD is the earbuds sneak-peek event; the coordinator presents it.
     static let shared = JBudsManager(
         transport: DistributedJBudsTransport(), locator: WorkspaceJBudsAppLocator(),
-        hud: { _ in })
+        hud: { mode in
+            NotchUIEventBus.events.send(
+                .sneakPeek(
+                    type: .earbuds, value: CGFloat(mode.rawValue), icon: mode.symbolName))
+        })
 
     enum Availability: Equatable {
         case disabled, notInstalled, notRunning, running
