@@ -72,7 +72,9 @@ struct EarbudsSettingsView: View {
             guard let state = manager.state, state.connected else {
                 return "Earbuds not connected"
             }
-            let parts = [state.deviceName ?? "Earbuds", state.mode?.label, JBudsHUD.batteryText(state)]
+            // While J-Buds is mid-change the mode in the state is not confirmed yet.
+            let mode = manager.externalPending ? "switching…" : state.mode?.label
+            let parts = [state.deviceName ?? "Earbuds", mode, JBudsHUD.batteryText(state)]
             return parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }

@@ -91,7 +91,8 @@ struct JBudsSlotPresentation: Equatable {
     }
 
     static func make(
-        availability: JBudsManager.Availability, state: JBudsState?, pendingTarget: JBudsNoiseMode?
+        availability: JBudsManager.Availability, state: JBudsState?, pendingTarget: JBudsNoiseMode?,
+        externalPending: Bool = false
     ) -> JBudsSlotPresentation {
         func dimmedEarbuds(_ help: String, _ action: Action) -> JBudsSlotPresentation {
             JBudsSlotPresentation(
@@ -115,6 +116,13 @@ struct JBudsSlotPresentation: Equatable {
                     hidden: false, symbol: target.symbolName, dimmed: false, pulsing: true,
                     help: "Switching to \(target.label)", action: .showPicker)
             }
+            // A change from outside the notch: the state may already carry the
+            // earbuds' echo of the new mode, which J-Buds has not confirmed.
+            if externalPending {
+                return JBudsSlotPresentation(
+                    hidden: false, symbol: state.mode?.symbolName ?? earbudsSymbol, dimmed: false,
+                    pulsing: true, help: "Switching…", action: .showPicker)
+            }
             return JBudsSlotPresentation(
                 hidden: false, symbol: state.mode?.symbolName ?? earbudsSymbol, dimmed: false,
                 pulsing: false, help: state.mode?.label ?? "Earbuds", action: .showPicker)
@@ -137,11 +145,11 @@ struct NoiseControlSlotButton: View {
     var body: some View {
         let slot = JBudsSlotPresentation.make(
             availability: manager.availability, state: manager.state,
-            pendingTarget: manager.pendingTarget)
+            pendingTarget: manager.pendingTarget, externalPending: manager.externalPending)
 
         Group {
             if slot.hidden {
-                Color.clear.frame(height: 1)
+                Color.clear.frame(height: 1).accessibilityHidden(true)
             } else {
                 HoverButton(icon: slot.symbol, scale: .medium) {
                     click(slot.action)
@@ -176,6 +184,8 @@ struct NoiseControlSlotButton: View {
                 }
             }
         }
+        // The notch just opened; a broadcast may have been dropped while it was closed.
+        .onAppear { manager.refresh() }
         .onChange(of: slot.action) { _, action in
             // J-Buds quit or the integration was turned off while it was open.
             if action != .showPicker { showingPicker = false }
@@ -307,7 +317,8 @@ struct NoiseControlPicker: View {
     // MARK: Mode rows
 
     private func modeRow(_ mode: JBudsNoiseMode) -> some View {
-        let isCurrent = isConnected && !isPending && state?.mode == mode
+        let isCurrent =
+            isConnected && !isPending && !manager.externalPending && state?.mode == mode
         let isTarget = manager.pendingTarget == mode
 
         return Button {

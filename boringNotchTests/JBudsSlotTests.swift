@@ -34,10 +34,11 @@ final class JBudsSlotTests: XCTestCase {
 
         func make(
             _ availability: JBudsManager.Availability, _ state: JBudsState? = nil,
-            pending: JBudsNoiseMode? = nil
+            pending: JBudsNoiseMode? = nil, externalPending: Bool = false
         ) -> JBudsSlotPresentation {
             JBudsSlotPresentation.make(
-                availability: availability, state: state, pendingTarget: pending)
+                availability: availability, state: state, pendingTarget: pending,
+                externalPending: externalPending)
         }
 
         // Turned off in Settings.
@@ -93,6 +94,29 @@ final class JBudsSlotTests: XCTestCase {
                 hidden: false, symbol: "person.and.background.dotted", dimmed: false,
                 pulsing: true, help: "Switching to Transparency", action: .showPicker))
 
+        // A change made outside the notch (hotkey, Control Center): the mode in the
+        // state may be the earbuds' echo that J-Buds has not confirmed, so the slot
+        // pulses and does not claim it, but a click still opens the picker.
+        var echoed = connected
+        echoed.noiseMode = 2
+        XCTAssertEqual(
+            make(.running, echoed, externalPending: true),
+            JBudsSlotPresentation(
+                hidden: false, symbol: "person.and.background.dotted", dimmed: false,
+                pulsing: true, help: "Switching…", action: .showPicker))
+        // The notch's own target wins over the external flag.
+        XCTAssertEqual(
+            make(.running, echoed, pending: .off, externalPending: true),
+            JBudsSlotPresentation(
+                hidden: false, symbol: "person.fill", dimmed: false, pulsing: true,
+                help: "Switching to Off", action: .showPicker))
+        // Not connected still wins over the flag.
+        XCTAssertEqual(
+            make(.running, disconnected, externalPending: true),
+            JBudsSlotPresentation(
+                hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                help: "Earbuds not connected", action: .showPicker))
+
         // Connected: the confirmed mode's glyph, and its label as the help.
         for mode in JBudsNoiseMode.allCases {
             var state = connected
@@ -123,6 +147,12 @@ final class JBudsSlotTests: XCTestCase {
         let elsewhere: [MusicControlButton] = [.shuffle, .previous, .playPause, .next, .noiseControl]
         XCTAssertEqual(
             JBudsSlotPresentation.placingNoiseControl(in: elsewhere, limit: 5), elsewhere)
+    }
+
+    func testPlacingPrefersShuffleOverAnEarlierEmptySlot() {
+        XCTAssertEqual(
+            JBudsSlotPresentation.placingNoiseControl(in: [.none, .previous, .shuffle], limit: 5),
+            [.none, .previous, .noiseControl])
     }
 
     func testPlacingWithoutShuffleUsesEmptySlotThenAppends() {

@@ -136,7 +136,8 @@ final class JBudsManagerTests: XCTestCase {
     }
 
     private func makeManager(
-        replyTimeout: ((JBudsRequest) -> TimeInterval)? = nil, launchDelay: TimeInterval = 0.05
+        replyTimeout: ((JBudsRequest) -> TimeInterval)? = nil, launchDelay: TimeInterval = 0.05,
+        pendingBound: TimeInterval = 15
     ) {
         log = EventLog()
         transport = FakeTransport(log: log)
@@ -147,10 +148,11 @@ final class JBudsManagerTests: XCTestCase {
         if let replyTimeout {
             manager = JBudsManager(
                 transport: transport, locator: locator, replyTimeout: replyTimeout,
-                launchDelay: launchDelay, hud: hud)
+                launchDelay: launchDelay, pendingBound: pendingBound, hud: hud)
         } else {
             manager = JBudsManager(
-                transport: transport, locator: locator, launchDelay: launchDelay, hud: hud)
+                transport: transport, locator: locator, launchDelay: launchDelay,
+                pendingBound: pendingBound, hud: hud)
         }
     }
 
@@ -365,5 +367,74 @@ final class JBudsManagerTests: XCTestCase {
 
         transport.deliver(stateJSON(mode: 2, uuid: expired))
         XCTAssertNil(manager.state)
+    }
+
+    // MARK: Pending from outside the notch, and the notch's own pending
+
+    func testOwnGetStateReplyDoesNotClearPendingTarget() {
+        startWithBaseline(mode: 1)
+        manager.select(.ambient)
+        // The picker's refresh was answered before J-Buds' first pending broadcast.
+        manager.refresh()
+        transport.deliver(stateJSON(mode: 1, uuid: transport.lastUUID))
+        XCTAssertEqual(manager.pendingTarget, .ambient)
+
+        // The reply to the mode request itself settles it.
+        let modeRequest = transport.posts.compactMap { json -> String? in
+            FakeTransport.command(of: json) == "setNoiseMode"
+                ? FakeTransport.request(json)["uuid"] as? String : nil
+        }.first
+        transport.deliver(stateJSON(mode: 2, uuid: modeRequest))
+        XCTAssertNil(manager.pendingTarget)
+    }
+
+    func testExternalPendingFollowsBroadcastsOnly() {
+        startWithBaseline(mode: 1)
+        XCTAssertFalse(manager.externalPending)
+
+        transport.deliver(stateJSON(mode: 2, pending: true))
+        XCTAssertTrue(manager.externalPending)
+        XCTAssertNil(manager.pendingTarget)
+
+        // A reply carries pending false but is not a broadcast: it must not end it.
+        manager.refresh()
+        transport.deliver(stateJSON(mode: 2, uuid: transport.lastUUID))
+        XCTAssertTrue(manager.externalPending)
+
+        transport.deliver(stateJSON(mode: 2))
+        XCTAssertFalse(manager.externalPending)
+    }
+
+    func testExternalPendingIsBounded() async throws {
+        makeManager(pendingBound: 0.1)
+        startWithBaseline(mode: 1)
+        // The trailing pending:false broadcast is dropped.
+        transport.deliver(stateJSON(mode: 2, pending: true))
+        XCTAssertTrue(manager.externalPending)
+
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(manager.externalPending)
+    }
+
+    func testExternalPendingClearsOnQuit() {
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(mode: 2, pending: true))
+        locator.quit()
+        XCTAssertFalse(manager.externalPending)
+    }
+
+    func testProbeTimeoutWhileRunningShowsNoError() async throws {
+        makeManager(replyTimeout: { _ in 0.2 }, launchDelay: 0.02)
+        locator.isRunning = false
+        manager.start()
+        locator.launch()
+        try await Task.sleep(for: .milliseconds(80))  // the probe is out (launchDelay 0.02)
+        XCTAssertEqual(transport.lastRequest["command"] as? String, "getState")
+
+        // J-Buds' ready broadcast arrives, but the probe is never answered.
+        transport.deliver(stateJSON(mode: 1))
+        XCTAssertEqual(manager.availability, .running)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(manager.lastError)
     }
 }

@@ -200,6 +200,11 @@ final class JBudsManager {
     private(set) var inbox = JBudsInbox()
     /// The mode the user asked for and J-Buds has not confirmed yet.
     private(set) var pendingTarget: JBudsNoiseMode?
+    /// J-Buds' last uuid-less broadcast said a change is in flight. Display only
+    /// (the slot pulses, the picker withholds its check mark); it never blocks a
+    /// click, and it ends on its own after `pendingBound` if the closing
+    /// `pending: false` broadcast is dropped, since a reply cannot clear it.
+    private(set) var externalPending = false
     private var requestTimedOut = false
 
     var state: JBudsState? { inbox.state }
@@ -209,6 +214,8 @@ final class JBudsManager {
     /// How long after J-Buds launches the notch asks for its state, in case the
     /// ready broadcast was missed.
     let launchDelay: TimeInterval
+    /// The longest `externalPending` can last without a closing broadcast.
+    let pendingBound: TimeInterval
     @ObservationIgnored private let transport: JBudsTransport
     @ObservationIgnored private let locator: JBudsAppLocator
     @ObservationIgnored private let hud: @MainActor (JBudsNoiseMode) -> Void
@@ -222,6 +229,10 @@ final class JBudsManager {
     /// The mode request that set `pendingTarget`; only its timeout clears it.
     @ObservationIgnored private var pendingRequestID: String?
     @ObservationIgnored private var launchProbe: Task<Void, Never>?
+    /// The launch recovery's getState: if it goes unanswered after J-Buds'
+    /// broadcast already brought the notch to `.running`, that is not an error.
+    @ObservationIgnored private var probeRequestID: String?
+    @ObservationIgnored private var externalPendingExpiry: Task<Void, Never>?
     @ObservationIgnored private var settingCancellable: AnyCancellable?
 
     init(
@@ -232,21 +243,23 @@ final class JBudsManager {
                 ? 12 : 6
         },
         launchDelay: TimeInterval = 1.5,
+        pendingBound: TimeInterval = 15,
         hud: @escaping @MainActor (JBudsNoiseMode) -> Void
     ) {
         self.transport = transport
         self.locator = locator
         self.replyTimeout = replyTimeout
         self.launchDelay = launchDelay
+        self.pendingBound = pendingBound
         self.hud = hud
     }
 
     // MARK: Lifecycle
 
     /// Starts or stops from the `jbudsIntegration` setting, and from then on
-    /// follows that setting. The subscription is made here, not in `init`, so a
-    /// manager that was never applied (a test's) never reacts to the setting.
-    /// `enabled` defaults to the stored setting; it is a parameter so a test can
+    /// follows that setting. The subscription is made on the first `applySetting`,
+    /// not in `init`; tests pass `enabled:` so they never read or write the
+    /// user's key. `enabled` defaults to the stored setting; it is a parameter so a test can
     /// drive an injected manager without touching the user's real preference.
     func applySetting(enabled: Bool = Defaults[.jbudsIntegration]) {
         if settingCancellable == nil {
@@ -351,7 +364,7 @@ final class JBudsManager {
     private func expire(_ uuid: String) {
         guard deadlines.removeValue(forKey: uuid) != nil else { return }
         ownRequestIDs.remove(uuid)
-        if availability == .running { requestTimedOut = true }
+        if availability == .running && uuid != probeRequestID { requestTimedOut = true }
         if uuid == pendingRequestID {
             pendingTarget = nil
             pendingRequestID = nil
@@ -364,7 +377,10 @@ final class JBudsManager {
         guard availability != .disabled, let message = JBudsStateMessage.parse(json) else { return }
         // A disconnected broadcast that trails J-Buds' quit must not bring the
         // notch back to `.running`. A connected one always can (J-Buds is up).
-        if availability == .notRunning, !message.state.connected, !locator.isRunning { return }
+        if availability == .notRunning, !message.state.connected, !locator.isRunning {
+            Self.log.notice("state dropped after quit")
+            return
+        }
         let ours = message.uuid.map(ownRequestIDs.contains) ?? false
         Self.log.notice(
             "state received uuid=\(message.uuid ?? "broadcast", privacy: .public) mode=\(message.state.noiseMode.map(String.init) ?? "nil", privacy: .public) pending=\(message.pending, privacy: .public) ours=\(ours, privacy: .public)"
@@ -380,11 +396,28 @@ final class JBudsManager {
         availability = .running
         // A reply, or a broadcast that is no longer pending, settles the request.
         if message.uuid != nil || !inbox.pending { requestTimedOut = false }
-        if !inbox.pending {
+        if message.uuid == nil { setExternalPending(message.pending) }
+        // Only a closing broadcast or the reply to the mode request settles the
+        // notch's own pending change; any other reply may predate J-Buds' first
+        // pending broadcast.
+        if (message.uuid == nil && !inbox.pending) || message.uuid == pendingRequestID {
             pendingTarget = nil
             pendingRequestID = nil
         }
         if let mode = announce, Defaults[.jbudsShowHUD] { hud(mode) }
+    }
+
+    private func setExternalPending(_ pending: Bool) {
+        externalPendingExpiry?.cancel()
+        externalPendingExpiry = nil
+        externalPending = pending
+        guard pending else { return }
+        let bound = pendingBound
+        externalPendingExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(bound))
+            guard !Task.isCancelled else { return }
+            self?.externalPending = false
+        }
     }
 
     private func handleLaunchOrQuit(running: Bool) {
@@ -407,13 +440,19 @@ final class JBudsManager {
             guard !Task.isCancelled, let self, self.isStarted, self.locator.isRunning else {
                 return
             }
-            self.send(.getState(), probe: true)
+            let request = JBudsRequest.getState()
+            self.probeRequestID = request.uuid
+            self.send(request, probe: true)
         }
     }
 
     private func forgetEverything() {
         launchProbe?.cancel()
         launchProbe = nil
+        probeRequestID = nil
+        externalPendingExpiry?.cancel()
+        externalPendingExpiry = nil
+        externalPending = false
         pendingRequestID = nil
         deadlines.values.forEach { $0.cancel() }
         deadlines = [:]
