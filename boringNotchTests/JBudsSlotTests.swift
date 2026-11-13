@@ -86,4 +86,40 @@ final class JBudsSlotTests: XCTestCase {
                     help: mode.label, action: .showPicker))
         }
     }
+
+    // MARK: Placing the slot from the Earbuds pane
+
+    func testPlacingReplacesShuffle() {
+        XCTAssertEqual(
+            JBudsSlotPresentation.placingNoiseControl(
+                in: MusicControlButton.defaultLayout, limit: 5),
+            [.noiseControl, .previous, .playPause, .next, .mediaOutput])
+    }
+
+    func testPlacingIsIdempotent() {
+        let once = JBudsSlotPresentation.placingNoiseControl(
+            in: MusicControlButton.defaultLayout, limit: 5)
+        XCTAssertEqual(JBudsSlotPresentation.placingNoiseControl(in: once, limit: 5), once)
+
+        // Already present somewhere other than shuffle's place: untouched, even with a shuffle.
+        let elsewhere: [MusicControlButton] = [.shuffle, .previous, .playPause, .next, .noiseControl]
+        XCTAssertEqual(
+            JBudsSlotPresentation.placingNoiseControl(in: elsewhere, limit: 5), elsewhere)
+    }
+
+    func testPlacingWithoutShuffleUsesEmptySlotThenAppends() {
+        XCTAssertEqual(
+            JBudsSlotPresentation.placingNoiseControl(in: [.previous, .none, .next], limit: 5),
+            [.previous, .noiseControl, .next])
+        XCTAssertEqual(
+            JBudsSlotPresentation.placingNoiseControl(in: [.previous, .next], limit: 5),
+            [.previous, .next, .noiseControl])
+    }
+
+    func testPlacingInAFullRowWithoutShuffleReplacesTheLastSlot() {
+        XCTAssertEqual(
+            JBudsSlotPresentation.placingNoiseControl(
+                in: [.previous, .playPause, .next, .volume, .mediaOutput], limit: 5),
+            [.previous, .playPause, .next, .volume, .noiseControl])
+    }
 }

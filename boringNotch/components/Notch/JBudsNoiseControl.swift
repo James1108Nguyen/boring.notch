@@ -69,6 +69,26 @@ struct JBudsSlotPresentation: Equatable {
 
     static let earbudsSymbol = "airpods.pro"
 
+    /// The control row with the Noise control slot in it, for the Earbuds pane's
+    /// "Add to the control row". A row that has it is returned unchanged;
+    /// otherwise it takes shuffle's place (the user's choice), else the first
+    /// empty slot, else a new last slot if the row is under `limit`, else the
+    /// last slot's place.
+    static func placingNoiseControl(in slots: [MusicControlButton], limit: Int)
+        -> [MusicControlButton]
+    {
+        guard !slots.contains(.noiseControl) else { return slots }
+        var result = slots
+        if let index = result.firstIndex(of: .shuffle) ?? result.firstIndex(of: .none) {
+            result[index] = .noiseControl
+        } else if result.count < limit || result.isEmpty {
+            result.append(.noiseControl)
+        } else {
+            result[result.count - 1] = .noiseControl
+        }
+        return result
+    }
+
     static func make(
         availability: JBudsManager.Availability, state: JBudsState?, pendingTarget: JBudsNoiseMode?
     ) -> JBudsSlotPresentation {
@@ -174,6 +194,7 @@ struct NoiseControlSlotButton: View {
         case .none:
             break
         case .openSettings:
+            SettingsNavigation.shared.requestedTab = .earbuds
             SettingsWindowController.shared.showWindow()
         case .openJBuds:
             manager.openJBuds()
