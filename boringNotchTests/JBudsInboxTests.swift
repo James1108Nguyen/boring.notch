@@ -39,7 +39,7 @@ final class JBudsInboxTests: XCTestCase {
         var inbox = JBudsInbox()
         _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
         XCTAssertEqual(
-            inbox.accept(message(pending: true, mode: 1), ownRequestIDs: []),
+            inbox.accept(message(pending: true, mode: 2), ownRequestIDs: []),
             .updated(announce: nil))
         XCTAssertTrue(inbox.pending)
         XCTAssertEqual(
