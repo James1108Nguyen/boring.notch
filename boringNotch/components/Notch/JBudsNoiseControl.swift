@@ -2,8 +2,8 @@
 //  JBudsNoiseControl.swift
 //  boringNotch
 //
-//  The earbuds' noise-mode surface in the notch. This file holds the closed-
-//  notch HUD helpers; the open-notch slot views are added next to them.
+//  The earbuds' noise-mode surface in the notch: the closed-notch HUD helpers,
+//  and the open-notch "Noise control" slot with its picker popover.
 //
 //  The HUD reuses the OSD's inline layout (icon and title on the left wing,
 //  detail on the right) but is not a slider: it shows the confirmed mode's name
@@ -48,5 +48,344 @@ enum JBudsHUD {
         if let left = state?.batteryLeft { parts.append("L \(left)") }
         if let right = state?.batteryRight { parts.append("R \(right)") }
         return parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Open-notch slot
+
+/// What the Noise control slot shows and what a click does, decided from
+/// J-Buds' availability and state alone so the table can be tested without a
+/// view. A mode is only ever shown as current once J-Buds confirmed it; while a
+/// change is pending the slot shows the target, pulsing.
+struct JBudsSlotPresentation: Equatable {
+    enum Action: Equatable { case none, openSettings, openJBuds, showPicker }
+
+    var hidden: Bool
+    var symbol: String
+    var dimmed: Bool
+    var pulsing: Bool
+    var help: String
+    var action: Action
+
+    static let earbudsSymbol = "airpods.pro"
+
+    static func make(
+        availability: JBudsManager.Availability, state: JBudsState?, pendingTarget: JBudsNoiseMode?
+    ) -> JBudsSlotPresentation {
+        func dimmedEarbuds(_ help: String, _ action: Action) -> JBudsSlotPresentation {
+            JBudsSlotPresentation(
+                hidden: false, symbol: earbudsSymbol, dimmed: true, pulsing: false, help: help,
+                action: action)
+        }
+        switch availability {
+        case .disabled:
+            return dimmedEarbuds("Turn on J-Buds in Settings › Earbuds", .openSettings)
+        case .notInstalled:
+            return JBudsSlotPresentation(
+                hidden: true, symbol: "", dimmed: false, pulsing: false, help: "", action: .none)
+        case .notRunning:
+            return dimmedEarbuds("Open J-Buds", .openJBuds)
+        case .running:
+            guard let state, state.connected else {
+                return dimmedEarbuds("Earbuds not connected", .showPicker)
+            }
+            if let target = pendingTarget {
+                return JBudsSlotPresentation(
+                    hidden: false, symbol: target.symbolName, dimmed: false, pulsing: true,
+                    help: "Switching to \(target.label)", action: .showPicker)
+            }
+            return JBudsSlotPresentation(
+                hidden: false, symbol: state.mode?.symbolName ?? earbudsSymbol, dimmed: false,
+                pulsing: false, help: state.mode?.label ?? "Earbuds", action: .showPicker)
+        }
+    }
+}
+
+/// The Noise control slot for a control row, a copy of `MediaOutputSlotButton`'s
+/// structure: a button whose popover is a picker, closed 350 ms after the
+/// pointer leaves both, and which keeps the notch open (`vm.isPopoverActive`)
+/// while it is shown. Both layouts reach it through `MusicControlSlotButton`.
+struct NoiseControlSlotButton: View {
+    @EnvironmentObject private var vm: BoringViewModel
+    private let manager = JBudsManager.shared
+    @State private var showingPicker = false
+    @State private var isHoveringButton = false
+    @State private var isHoveringPopover = false
+    @State private var hideTask: Task<Void, Never>?
+
+    var body: some View {
+        let slot = JBudsSlotPresentation.make(
+            availability: manager.availability, state: manager.state,
+            pendingTarget: manager.pendingTarget)
+
+        Group {
+            if slot.hidden {
+                Color.clear.frame(height: 1)
+            } else {
+                HoverButton(icon: slot.symbol, scale: .medium) {
+                    click(slot.action)
+                }
+                .opacity(slot.dimmed ? 0.45 : 1)
+                .symbolEffect(.pulse, isActive: slot.pulsing)
+                .help(slot.help)
+                .accessibilityLabel("Noise control")
+                .accessibilityValue(slot.help)
+                .onHover { hovering in
+                    isHoveringButton = hovering
+                    if hovering {
+                        hideTask?.cancel()
+                        hideTask = nil
+                    } else {
+                        scheduleHideIfNeeded()
+                    }
+                }
+                .popover(isPresented: $showingPicker, arrowEdge: .bottom) {
+                    NoiseControlPicker(manager: manager) {
+                        showingPicker = false
+                    }
+                    .onHover { hovering in
+                        isHoveringPopover = hovering
+                        if hovering {
+                            hideTask?.cancel()
+                            hideTask = nil
+                        } else {
+                            scheduleHideIfNeeded()
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: slot.action) { _, action in
+            // J-Buds quit or the integration was turned off while it was open.
+            if action != .showPicker { showingPicker = false }
+        }
+        .onChange(of: showingPicker) { _, isShowing in
+            vm.isPopoverActive = isShowing
+        }
+        .onDisappear {
+            hideTask?.cancel()
+            hideTask = nil
+            vm.isPopoverActive = false
+        }
+    }
+
+    private func click(_ action: JBudsSlotPresentation.Action) {
+        switch action {
+        case .none:
+            break
+        case .openSettings:
+            SettingsWindowController.shared.showWindow()
+        case .openJBuds:
+            manager.openJBuds()
+        case .showPicker:
+            showingPicker.toggle()
+        }
+    }
+
+    private func scheduleHideIfNeeded() {
+        if isHoveringButton || isHoveringPopover { return }
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { withAnimation { showingPicker = false } }
+        }
+    }
+}
+
+/// The popover: the three modes (as in J-Buds' own popover, with round glyphs),
+/// the type choices of the active mode, and a way into the full J-Buds panel.
+/// Rows are disabled while a change is pending or the earbuds are not connected,
+/// and the ✓ marks only the mode J-Buds confirmed.
+struct NoiseControlPicker: View {
+    let manager: JBudsManager
+    let onShowPanel: () -> Void
+
+    private let rowCornerRadius: CGFloat = 8
+    private let badgeSize: CGFloat = 24
+
+    private var state: JBudsState? { manager.state }
+    private var isConnected: Bool { state?.connected == true }
+    private var isPending: Bool { manager.pendingTarget != nil }
+    private var isInteractive: Bool { manager.availability == .running && isConnected && !isPending }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            divider
+            VStack(spacing: 2) {
+                ForEach(JBudsNoiseMode.allCases, id: \.self) { modeRow($0) }
+            }
+            .padding(8)
+            if isConnected, let mode = state?.mode, mode != .off {
+                divider
+                typeRow(for: mode)
+            }
+            divider
+            footer
+        }
+        .frame(width: 300)
+        // The broadcast that would have updated this may have been dropped.
+        .onAppear { manager.refresh() }
+    }
+
+    // MARK: Header and footer
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Image(systemName: JBudsSlotPresentation.earbudsSymbol)
+                .font(.system(size: 22))
+                .foregroundStyle(isConnected ? Color.white : Color.secondary)
+            Text(state?.deviceName ?? "Earbuds")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Text(isConnected ? JBudsHUD.batteryText(state) : "Not connected")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let error = manager.lastError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                if isConnected, let caseLevel = state?.batteryCase {
+                    Text("Case \(caseLevel) %")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button("More in J-Buds…") {
+                    manager.showPanel()
+                    onShowPanel()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.accentColor)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var divider: some View {
+        Color.white.opacity(0.12).frame(height: 1)
+    }
+
+    // MARK: Mode rows
+
+    private func modeRow(_ mode: JBudsNoiseMode) -> some View {
+        let isCurrent = isConnected && !isPending && state?.mode == mode
+        let isTarget = manager.pendingTarget == mode
+
+        return Button {
+            manager.select(mode)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: mode.symbolName)
+                    .font(.system(size: badgeSize * 0.55))
+                    .foregroundStyle(isCurrent ? Color.accentColor : Color.white)
+                    .symbolEffect(.pulse, isActive: isTarget)
+                    .frame(width: badgeSize, height: badgeSize)
+                    .background(isCurrent ? Color.white : Color.white.opacity(0.22), in: Circle())
+                Text(mode.label)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 10)
+                if isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .contentShape(RoundedRectangle(cornerRadius: rowCornerRadius))
+        }
+        .buttonStyle(NoiseControlRowButtonStyle(cornerRadius: rowCornerRadius))
+        .disabled(!isInteractive)
+        .opacity(isInteractive || isTarget ? 1 : 0.4)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
+    // MARK: Type row
+
+    private func typeRow(for mode: JBudsNoiseMode) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("Type")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, alignment: .leading)
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                alignment: .leading, spacing: 6
+            ) {
+                switch mode {
+                case .anc:
+                    ForEach(JBudsAncType.allCases, id: \.self) { type in
+                        chip(type.label, selected: state?.anc == type) {
+                            manager.setAncType(type)
+                        }
+                    }
+                case .ambient:
+                    ForEach(JBudsTransparencyType.allCases, id: \.self) { type in
+                        chip(type.label, selected: state?.transparency == type) {
+                            manager.setTransparencyType(type)
+                        }
+                    }
+                case .off:
+                    EmptyView()
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .disabled(!isInteractive)
+        .opacity(isInteractive ? 1 : 0.4)
+    }
+
+    private func chip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+                .background(
+                    selected ? Color.white : Color.white.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Rounded hover and pressed highlight, the look of the Audio output picker's
+/// rows (whose style is private to that file, so it is not shared).
+private struct NoiseControlRowButtonStyle: ButtonStyle {
+    let cornerRadius: CGFloat
+
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill: CGFloat = configuration.isPressed ? 0.18 : (isHovering ? 0.1 : 0)
+        return configuration.label
+            .background(Color.white.opacity(fill), in: RoundedRectangle(cornerRadius: cornerRadius))
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) { isHovering = hovering }
+            }
     }
 }
