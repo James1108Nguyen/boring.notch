@@ -5,7 +5,6 @@
 //  Created by Richard Kunkli on 07/08/2024.
 //
 
-import Observation
 import Sparkle
 import SwiftUI
 import SwiftUIIntrospect
@@ -70,16 +69,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .about: .system("info.circle")
         }
     }
-}
-
-/// A request, from outside the Settings window, to open on a given tab (the
-/// Noise control slot sends people to Earbuds). `SettingsView` takes the
-/// request and clears it, so a later open starts wherever the user left off.
-@MainActor
-@Observable
-final class SettingsNavigation {
-    static let shared = SettingsNavigation()
-    var requestedTab: SettingsTab?
 }
 
 struct SettingsView: View {
