@@ -64,11 +64,18 @@ struct JBudsSlotPresentation: Equatable {
     var hidden: Bool
     var symbol: String
     var dimmed: Bool
+    /// An "unavailable" badge composited over the glyph, set exactly when the
+    /// slot is dimmed: opacity alone was too subtle in the dark notch, and
+    /// SF Symbols has no slashed `airpods.pro`.
+    var badge: String?
     var pulsing: Bool
     var help: String
     var action: Action
 
     static let earbudsSymbol = "airpods.pro"
+    static let unavailableBadge = "xmark.circle.fill"
+    /// The dimmed glyph's opacity (0.45 was too close to normal to notice).
+    static let dimmedOpacity: Double = 0.35
 
     /// The control row with the Noise control slot in it, for the Earbuds pane's
     /// "Add to the control row". A row that has it is returned unchanged;
@@ -96,15 +103,16 @@ struct JBudsSlotPresentation: Equatable {
     ) -> JBudsSlotPresentation {
         func dimmedEarbuds(_ help: String, _ action: Action) -> JBudsSlotPresentation {
             JBudsSlotPresentation(
-                hidden: false, symbol: earbudsSymbol, dimmed: true, pulsing: false, help: help,
-                action: action)
+                hidden: false, symbol: earbudsSymbol, dimmed: true, badge: unavailableBadge,
+                pulsing: false, help: help, action: action)
         }
         switch availability {
         case .disabled:
             return dimmedEarbuds("Turn on J-Buds in Settings › Earbuds", .openSettings)
         case .notInstalled:
             return JBudsSlotPresentation(
-                hidden: true, symbol: "", dimmed: false, pulsing: false, help: "", action: .none)
+                hidden: true, symbol: "", dimmed: false, badge: nil, pulsing: false, help: "",
+                action: .none)
         case .notRunning:
             return dimmedEarbuds("Open J-Buds", .openJBuds)
         case .running:
@@ -113,19 +121,19 @@ struct JBudsSlotPresentation: Equatable {
             }
             if let target = pendingTarget {
                 return JBudsSlotPresentation(
-                    hidden: false, symbol: target.symbolName, dimmed: false, pulsing: true,
-                    help: "Switching to \(target.label)", action: .showPicker)
+                    hidden: false, symbol: target.symbolName, dimmed: false, badge: nil,
+                    pulsing: true, help: "Switching to \(target.label)", action: .showPicker)
             }
             // A change from outside the notch: the state may already carry the
             // earbuds' echo of the new mode, which J-Buds has not confirmed.
             if externalPending {
                 return JBudsSlotPresentation(
                     hidden: false, symbol: state.mode?.symbolName ?? earbudsSymbol, dimmed: false,
-                    pulsing: true, help: "Switching…", action: .showPicker)
+                    badge: nil, pulsing: true, help: "Switching…", action: .showPicker)
             }
             return JBudsSlotPresentation(
                 hidden: false, symbol: state.mode?.symbolName ?? earbudsSymbol, dimmed: false,
-                pulsing: false, help: state.mode?.label ?? "Earbuds", action: .showPicker)
+                badge: nil, pulsing: false, help: state.mode?.label ?? "Earbuds", action: .showPicker)
         }
     }
 }
@@ -154,7 +162,20 @@ struct NoiseControlSlotButton: View {
                 HoverButton(icon: slot.symbol, scale: .medium) {
                     click(slot.action)
                 }
-                .opacity(slot.dimmed ? 0.45 : 1)
+                .opacity(slot.dimmed ? JBudsSlotPresentation.dimmedOpacity : 1)
+                .overlay(alignment: .bottomTrailing) {
+                    // Outside the dimming, so the badge stays crisp on the faded glyph.
+                    if let badge = slot.badge {
+                        Image(systemName: badge)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(Color.black, Color.white)
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(.trailing, 3)
+                            .padding(.bottom, 3)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .symbolEffect(.pulse, isActive: slot.pulsing)
                 .help(slot.help)
                 .accessibilityLabel("Noise control")

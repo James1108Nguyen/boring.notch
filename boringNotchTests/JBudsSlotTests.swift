@@ -7,6 +7,7 @@
 //  so nothing here touches the user's `musicControlSlots` or `jbudsIntegration`.
 //
 
+import AppKit
 import XCTest
 
 @testable import boringNotch
@@ -24,6 +25,35 @@ final class JBudsSlotTests: XCTestCase {
         XCTAssertEqual(
             MusicControlButton.defaultLayout,
             [.shuffle, .previous, .playPause, .next, .mediaOutput])
+    }
+
+    func testDimmedStatesAreClearlyUnavailable() {
+        // Dimmed means a clearly lower opacity and an "unavailable" badge, in every
+        // state; neither alone is enough at a glance in the dark notch.
+        XCTAssertEqual(JBudsSlotPresentation.dimmedOpacity, 0.35)
+        XCTAssertEqual(JBudsSlotPresentation.unavailableBadge, "xmark.circle.fill")
+        XCTAssertNotNil(
+            NSImage(
+                systemSymbolName: JBudsSlotPresentation.unavailableBadge,
+                accessibilityDescription: nil))
+        // SF Symbols has no slashed airpods.pro, which is why the badge is composited.
+        XCTAssertNil(NSImage(systemSymbolName: "airpods.pro.slash", accessibilityDescription: nil))
+
+        let disconnected = JBudsState(connected: false)
+        let connected = JBudsState(connected: true, noiseMode: 1)
+        let cases: [JBudsSlotPresentation] = [
+            .make(availability: .disabled, state: nil, pendingTarget: nil),
+            .make(availability: .notRunning, state: nil, pendingTarget: nil),
+            .make(availability: .running, state: nil, pendingTarget: nil),
+            .make(availability: .running, state: disconnected, pendingTarget: .anc),
+            .make(availability: .running, state: connected, pendingTarget: nil),
+            .make(availability: .running, state: connected, pendingTarget: .off),
+            .make(availability: .notInstalled, state: nil, pendingTarget: nil),
+        ]
+        for slot in cases where !slot.hidden {
+            XCTAssertEqual(
+                slot.badge != nil, slot.dimmed, "badge and dimming go together: \(slot.help)")
+        }
     }
 
     func testPresentationTable() {
@@ -45,19 +75,20 @@ final class JBudsSlotTests: XCTestCase {
         XCTAssertEqual(
             make(.disabled),
             JBudsSlotPresentation(
-                hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                hidden: false, symbol: "airpods.pro", dimmed: true, badge: "xmark.circle.fill", pulsing: false,
                 help: "Turn on J-Buds in Settings › Earbuds", action: .openSettings))
 
         // Not installed: nothing to show.
         let missing = make(.notInstalled)
         XCTAssertTrue(missing.hidden)
         XCTAssertEqual(missing.action, .none)
+        XCTAssertNil(missing.badge)
 
         // Installed, not running.
         XCTAssertEqual(
             make(.notRunning),
             JBudsSlotPresentation(
-                hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                hidden: false, symbol: "airpods.pro", dimmed: true, badge: "xmark.circle.fill", pulsing: false,
                 help: "Open J-Buds", action: .openJBuds))
 
         // Running, earbuds not connected (no state yet, or a disconnected one).
@@ -65,7 +96,7 @@ final class JBudsSlotTests: XCTestCase {
             XCTAssertEqual(
                 make(.running, state),
                 JBudsSlotPresentation(
-                    hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                    hidden: false, symbol: "airpods.pro", dimmed: true, badge: "xmark.circle.fill", pulsing: false,
                     help: "Earbuds not connected", action: .showPicker))
         }
 
@@ -74,7 +105,7 @@ final class JBudsSlotTests: XCTestCase {
             XCTAssertEqual(
                 make(.running, pendingState, pending: .anc),
                 JBudsSlotPresentation(
-                    hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                    hidden: false, symbol: "airpods.pro", dimmed: true, badge: "xmark.circle.fill", pulsing: false,
                     help: "Earbuds not connected", action: .showPicker))
         }
 
@@ -84,14 +115,14 @@ final class JBudsSlotTests: XCTestCase {
         XCTAssertEqual(
             make(.running, unknownMode),
             JBudsSlotPresentation(
-                hidden: false, symbol: "airpods.pro", dimmed: false, pulsing: false,
+                hidden: false, symbol: "airpods.pro", dimmed: false, badge: nil, pulsing: false,
                 help: "Earbuds", action: .showPicker))
 
         // Pending: the target's glyph, pulsing, never the old mode as current.
         XCTAssertEqual(
             make(.running, connected, pending: .ambient),
             JBudsSlotPresentation(
-                hidden: false, symbol: "person.and.background.dotted", dimmed: false,
+                hidden: false, symbol: "person.and.background.dotted", dimmed: false, badge: nil,
                 pulsing: true, help: "Switching to Transparency", action: .showPicker))
 
         // A change made outside the notch (hotkey, Control Center): the mode in the
@@ -102,19 +133,19 @@ final class JBudsSlotTests: XCTestCase {
         XCTAssertEqual(
             make(.running, echoed, externalPending: true),
             JBudsSlotPresentation(
-                hidden: false, symbol: "person.and.background.dotted", dimmed: false,
+                hidden: false, symbol: "person.and.background.dotted", dimmed: false, badge: nil,
                 pulsing: true, help: "Switching…", action: .showPicker))
         // The notch's own target wins over the external flag.
         XCTAssertEqual(
             make(.running, echoed, pending: .off, externalPending: true),
             JBudsSlotPresentation(
-                hidden: false, symbol: "person.fill", dimmed: false, pulsing: true,
+                hidden: false, symbol: "person.fill", dimmed: false, badge: nil, pulsing: true,
                 help: "Switching to Off", action: .showPicker))
         // Not connected still wins over the flag.
         XCTAssertEqual(
             make(.running, disconnected, externalPending: true),
             JBudsSlotPresentation(
-                hidden: false, symbol: "airpods.pro", dimmed: true, pulsing: false,
+                hidden: false, symbol: "airpods.pro", dimmed: true, badge: "xmark.circle.fill", pulsing: false,
                 help: "Earbuds not connected", action: .showPicker))
 
         // Connected: the confirmed mode's glyph, and its label as the help.
@@ -124,7 +155,7 @@ final class JBudsSlotTests: XCTestCase {
             XCTAssertEqual(
                 make(.running, state),
                 JBudsSlotPresentation(
-                    hidden: false, symbol: mode.symbolName, dimmed: false, pulsing: false,
+                    hidden: false, symbol: mode.symbolName, dimmed: false, badge: nil, pulsing: false,
                     help: mode.label, action: .showPicker))
         }
     }
