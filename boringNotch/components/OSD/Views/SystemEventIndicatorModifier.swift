@@ -19,7 +19,17 @@ struct SystemEventIndicatorModifier: View {
     var body: some View {
         HStack(spacing: 14) {
             OSDIconView(eventType: eventType, icon: icon, value: value, accent: accent)
-            if eventType != .mic {
+            if eventType == .earbuds {
+                Text(JBudsHUD.title(forValue: value))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                Text(JBudsHUD.detailText(forValue: value, state: JBudsManager.shared.state))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.gray)
+                    .lineLimit(1)
+            } else if eventType != .mic {
                 DraggableProgressBar(value: $value, onChange: sendEventBack, accentColor: accent)
                 if Defaults[.showClosedNotchOSDPercentage] {
                     Text(value, format: .percent.precision(.fractionLength(0)))

@@ -9,7 +9,7 @@ import Sparkle
 import SwiftUI
 import SwiftUIIntrospect
 
-private enum SettingsTab: String, CaseIterable, Identifiable {
+enum SettingsTab: String, CaseIterable, Identifiable {
     case general
     case notch
     case appearance
@@ -19,6 +19,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
     case shelf
     case mirror
     case battery
+    case earbuds
     case osd
     case notifications
     case shortcuts
@@ -42,6 +43,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .shelf: "Shelf"
         case .mirror: "Mirror"
         case .battery: "Battery"
+        case .earbuds: "Earbuds"
         case .osd: "OSD"
         case .notifications: "Notifications"
         case .shortcuts: "Shortcuts"
@@ -60,6 +62,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         case .shelf: .system("tray.and.arrow.down")
         case .mirror: .system("video")
         case .battery: .system("battery.100.bolt")
+        case .earbuds: .system("airpods.pro")
         case .osd: .system("dial.medium.fill")
         case .notifications: .system("bell.badge")
         case .shortcuts: .system("keyboard")
@@ -70,6 +73,7 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @State private var selectedTab: SettingsTab = .general
+    private let navigation = SettingsNavigation.shared
     @State private var accentColorUpdateTrigger = UUID()
 
     let updaterController: SPUStandardUpdaterController?
@@ -112,6 +116,8 @@ struct SettingsView: View {
                     OSDSettings()
                 case .battery:
                     BatterySettingsView()
+                case .earbuds:
+                    EarbudsSettingsView()
                 case .shelf:
                     ShelfSettingsView()
                 case .mirror:
@@ -148,6 +154,11 @@ struct SettingsView: View {
         .id(accentColorUpdateTrigger)
         .onReceive(NotificationCenter.default.publisher(for: .accentColorChanged)) { _ in
             accentColorUpdateTrigger = UUID()
+        }
+        .onChange(of: navigation.requestedTab, initial: true) { _, tab in
+            guard let tab else { return }
+            selectedTab = tab
+            navigation.requestedTab = nil
         }
     }
 

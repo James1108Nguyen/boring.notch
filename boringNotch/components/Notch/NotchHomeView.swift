@@ -291,6 +291,8 @@ struct MusicControlSlotButton: View {
                 }
             case .mediaOutput:
                 MediaOutputSlotButton()
+            case .noiseControl:
+                NoiseControlSlotButton()
             case .volume:
                 VolumeControlView()
             case .favorite:

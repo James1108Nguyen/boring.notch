@@ -19,6 +19,7 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
     case goBackward
     case goForward
     case mediaOutput
+    case noiseControl
     case none
 
     var id: String { rawValue }
@@ -47,7 +48,8 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
         .volume,
         .goBackward,
         .goForward,
-        .mediaOutput
+        .mediaOutput,
+        .noiseControl
     ]
 
     var label: String {
@@ -72,6 +74,8 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
             return String(localized: "Forward 15s")
         case .mediaOutput:
             return String(localized: "Audio output")
+        case .noiseControl:
+            return String(localized: "Noise control")
         case .none:
             return String(localized: "Empty slot")
         }
@@ -112,6 +116,10 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
             // Placeholder for the settings picker; the live button swaps in
             // the actual route's glyph (Mac / headphones / AirPods).
             return "macbook"
+        case .noiseControl:
+            // Placeholder for the settings picker; the live button shows the
+            // earbuds' current mode (see JBudsNoiseControl.swift).
+            return "airpods.pro"
         case .none:
             return ""
         }
