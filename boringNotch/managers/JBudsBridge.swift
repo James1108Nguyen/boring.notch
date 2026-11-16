@@ -219,8 +219,10 @@ struct JBudsInbox: Equatable {
         /// The state was applied. `announce` is set only when J-Buds confirmed
         /// a different mode than the one confirmed before. `connection` is set
         /// only when `connected` flipped between two messages seen since the
-        /// last reset; never on the first one. If both would apply to one
-        /// message, `connection` wins and `announce` is nil.
+        /// last reset; never on the first one. They never come together: a
+        /// connected flip follows a disconnected message, which cleared the
+        /// confirmed mode, so `announce` is nil on a flip. `accept` still
+        /// returns nil `announce` explicitly as a guard on that invariant.
         case updated(announce: JBudsNoiseMode?, connection: JBudsConnectionEvent? = nil)
     }
 

@@ -137,7 +137,7 @@ final class JBudsManagerTests: XCTestCase {
 
     private func makeManager(
         replyTimeout: ((JBudsRequest) -> TimeInterval)? = nil, launchDelay: TimeInterval = 0.05,
-        pendingBound: TimeInterval = 15, connectionSettle: TimeInterval = 0.05
+        pendingBound: TimeInterval = 15, connectionSettle: TimeInterval = 0.3
     ) {
         log = EventLog()
         transport = FakeTransport(log: log)
@@ -255,16 +255,31 @@ final class JBudsManagerTests: XCTestCase {
 
     // MARK: Connection announcements
 
-    private func settle() async throws {
-        try await Task.sleep(for: .milliseconds(200))
+    /// The hold `makeManager` injects is 0.3 s. `insideHold` is well within it
+    /// and `pastHold` well beyond it, so neither is a close call.
+    private func insideHold() async throws {
+        try await Task.sleep(for: .milliseconds(100))
     }
 
-    func testDisconnectAnnouncesAfterTheSettleDelay() async throws {
+    private func pastHold() async throws {
+        try await Task.sleep(for: .milliseconds(500))
+    }
+
+    func testDefaultHoldCoversJBudsOwnReconnects() {
+        // Mic change waits 2.5 s, the Reconnect button and wake 1 s, each plus the
+        // handshake; 4 s covers them. Lowering this brings the spurious pair back.
+        XCTAssertEqual(JBudsManager.defaultConnectionSettle, 4)
+        XCTAssertGreaterThan(JBudsManager.defaultConnectionSettle, 2.5)
+    }
+
+    func testDisconnectAnnouncesOnlyAfterTheHold() async throws {
         startWithBaseline(mode: 1)
         transport.deliver(stateJSON(connected: false))
-        // Held back briefly: a clean J-Buds quit posts the same broadcast.
+        // Held back: a clean J-Buds quit posts the same broadcast, and J-Buds
+        // reconnects itself after some settings. Nothing yet, well inside the hold.
+        try await insideHold()
         XCTAssertTrue(hudCalls.isEmpty)
-        try await settle()
+        try await pastHold()
         XCTAssertEqual(hudCalls, [.connection(.disconnected)])
         XCTAssertEqual(manager.state?.connected, false)
     }
@@ -272,57 +287,133 @@ final class JBudsManagerTests: XCTestCase {
     func testConnectAnnouncesAtOnceAndWinsOverTheModeChange() async throws {
         startWithBaseline(mode: 1)
         transport.deliver(stateJSON(connected: false))
-        try await settle()
+        try await pastHold()
         // The earbuds come back in another mode: one HUD, the connection, no mode HUD.
         transport.deliver(stateJSON(mode: 2))
         XCTAssertEqual(hudCalls, [.connection(.disconnected), .connection(.connected)])
     }
 
-    func testQuickReconnectIsASilentBlip() async throws {
+    func testReconnectWithinTheHoldShowsNothing() async throws {
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        try await insideHold()
+        transport.deliver(stateJSON(mode: 1))
+        try await pastHold()
+        // Neither "Disconnected" nor "Connected": J-Buds' own reconnect after a
+        // Mic change, the Reconnect button or a wake looks like this.
+        XCTAssertTrue(hudCalls.isEmpty)
+        XCTAssertEqual(manager.state?.connected, true)
+        // And the next real disconnect still announces, then its reconnect.
+        transport.deliver(stateJSON(connected: false))
+        try await pastHold()
+        XCTAssertEqual(hudCalls, [.connection(.disconnected)])
+        transport.deliver(stateJSON(mode: 1))
+        XCTAssertEqual(hudCalls, [.connection(.disconnected), .connection(.connected)])
+    }
+
+    func testDisconnectLongerThanTheHoldIsShownThenItsReconnectIsToo() async throws {
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        try await pastHold()
+        XCTAssertEqual(hudCalls, [.connection(.disconnected)])
+        transport.deliver(stateJSON(mode: 1))
+        XCTAssertEqual(hudCalls, [.connection(.disconnected), .connection(.connected)])
+    }
+
+    func testConnectAfterAKnownDisconnectWhileRunningIsAnnounced() async throws {
+        // J-Buds was already running with the earbuds away (first message, no
+        // announcement); the earbuds then connect. No "Disconnected" was shown,
+        // but this is a real connect, not a blip.
+        manager.start()
+        transport.deliver(stateJSON(connected: false, uuid: transport.lastUUID))
+        try await pastHold()
+        XCTAssertTrue(hudCalls.isEmpty)
+        transport.deliver(stateJSON(mode: 1))
+        XCTAssertEqual(hudCalls, [.connection(.connected)])
+    }
+
+    func testReconnectsFlappingInsideTheHoldShowOnlyTheLastDisconnect() async throws {
         startWithBaseline(mode: 1)
         transport.deliver(stateJSON(connected: false))
         transport.deliver(stateJSON(mode: 1))
-        try await settle()
-        // The disconnect was never shown, so its reconnect is not shown either.
-        XCTAssertTrue(hudCalls.isEmpty)
-        // And the next real disconnect still announces.
         transport.deliver(stateJSON(connected: false))
-        try await settle()
+        try await insideHold()
+        XCTAssertTrue(hudCalls.isEmpty)
+        try await pastHold()
         XCTAssertEqual(hudCalls, [.connection(.disconnected)])
     }
 
     func testFirstMessageNeverAnnouncesConnection() async throws {
         manager.start()
         transport.deliver(stateJSON(connected: false, uuid: transport.lastUUID))
-        try await settle()
+        try await pastHold()
         XCTAssertTrue(hudCalls.isEmpty)
 
         makeManager()
         startWithBaseline(mode: 1)
-        try await settle()
+        try await pastHold()
         XCTAssertTrue(hudCalls.isEmpty)
     }
 
-    func testQuitAndRelaunchNeverAnnounceConnection() async throws {
+    func testQuitDuringTheHoldShowsNothing() async throws {
         startWithBaseline(mode: 1)
         // A clean quit: J-Buds posts a disconnected state while still alive, and
         // the notch learns it is gone a moment later.
         transport.deliver(stateJSON(connected: false))
         locator.quit()
         XCTAssertEqual(manager.availability, .notRunning)
+        try await pastHold()
+        XCTAssertTrue(hudCalls.isEmpty)
+    }
+
+    func testQuitAndRelaunchNeverAnnounceConnection() async throws {
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        locator.quit()
         locator.launch()
         // J-Buds' first message after launch is not a flip either.
         transport.deliver(stateJSON(mode: 1))
-        try await settle()
+        try await pastHold()
         XCTAssertTrue(hudCalls.isEmpty)
         XCTAssertEqual(manager.availability, .running)
+    }
+
+    func testRelaunchWithEarbudsAwayDoesNotAnnounceTheOldDisconnect() async throws {
+        // J-Buds' first message after a launch is a disconnected state. Only the
+        // hold's cancel in `forgetEverything` keeps the pre-quit disconnect from
+        // being announced on top of it (the fire-time guard alone would pass).
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        locator.quit()
+        locator.launch()
+        transport.deliver(stateJSON(connected: false))
+        try await pastHold()
+        XCTAssertTrue(hudCalls.isEmpty)
+    }
+
+    func testStopDuringTheHoldShowsNothing() async throws {
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        manager.stop()
+        try await pastHold()
+        XCTAssertTrue(hudCalls.isEmpty)
+    }
+
+    func testStopThenRestartDuringTheHoldDoesNotAnnounceTheOldDisconnect() async throws {
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        manager.stop()
+        manager.applySetting(enabled: true)
+        transport.deliver(stateJSON(connected: false))
+        try await pastHold()
+        XCTAssertTrue(hudCalls.isEmpty)
     }
 
     func testConnectionHUDSuppressedWhenSettingOff() async throws {
         Defaults[.jbudsShowHUD] = false
         startWithBaseline(mode: 1)
         transport.deliver(stateJSON(connected: false))
-        try await settle()
+        try await pastHold()
         transport.deliver(stateJSON(mode: 1))
         XCTAssertTrue(hudCalls.isEmpty)
     }
@@ -331,7 +422,7 @@ final class JBudsManagerTests: XCTestCase {
         startWithBaseline(mode: 1)
         transport.deliver(stateJSON(connected: false))
         Defaults[.jbudsShowHUD] = false
-        try await settle()
+        try await pastHold()
         XCTAssertTrue(hudCalls.isEmpty)
     }
 

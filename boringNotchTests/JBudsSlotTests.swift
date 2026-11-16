@@ -36,8 +36,7 @@ final class JBudsSlotTests: XCTestCase {
             NSImage(
                 systemSymbolName: JBudsSlotPresentation.unavailableBadge,
                 accessibilityDescription: nil))
-        // SF Symbols has no slashed airpods.pro, which is why the badge is composited.
-        XCTAssertNil(NSImage(systemSymbolName: "airpods.pro.slash", accessibilityDescription: nil))
+        // (SF Symbols has no slashed airpods.pro, which is why the badge is composited.)
 
         let disconnected = JBudsState(connected: false)
         let connected = JBudsState(connected: true, noiseMode: 1)

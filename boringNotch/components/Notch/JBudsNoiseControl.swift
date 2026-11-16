@@ -36,7 +36,9 @@ enum JBudsHUD {
     /// `InlineOSD` shrink when not hovered + 2 of slack.
     static func inlineWingWidth(for type: SneakContentType) -> CGFloat {
         guard type == .earbuds else { return stockWingWidth }
-        let titles = JBudsNoiseMode.allCases.map(\.label) + ["Connected", "Disconnected"]
+        let values = JBudsNoiseMode.allCases.map { CGFloat($0.rawValue) }
+            + [connectedValue, disconnectedValue]
+        let titles = values.map(title(forValue:))
         let longest = titles
             .map { ($0 as NSString).size(withAttributes: [.font: titleFont]).width }
             .max() ?? 0

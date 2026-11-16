@@ -194,8 +194,9 @@ final class JBudsInboxTests: XCTestCase {
         var inbox = JBudsInbox()
         _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
         _ = inbox.accept(message(connected: false), ownRequestIDs: [])
-        // The earbuds come back in a different mode: only "connected" is announced,
-        // the mode HUD does not fire as well.
+        // The earbuds come back in a different mode: only "connected" is announced.
+        // This holds by an invariant (a disconnect clears the confirmed mode), not
+        // by a precedence rule, so no test can tell the two apart.
         XCTAssertEqual(
             inbox.accept(message(mode: 2), ownRequestIDs: []),
             .updated(announce: nil, connection: .connected))

@@ -240,11 +240,25 @@ final class JBudsManager {
     let launchDelay: TimeInterval
     /// The longest `externalPending` can last without a closing broadcast.
     let pendingBound: TimeInterval
-    /// How long a "Disconnected" announcement waits before it is shown. A clean
-    /// J-Buds quit posts a disconnected state a moment before the notch learns
-    /// the app is gone (bridge.md), and that must not read as the earbuds
-    /// disconnecting; the quit cancels the wait. A reconnect inside it cancels
-    /// it too, so a blip shows nothing.
+    /// The default for `connectionSettle`. J-Buds reconnects by itself, with the
+    /// bridge reporting a disconnect first, in three places:
+    /// - after a Mic setting change, which drops the link, then waits 2.5 s
+    ///   before reconnecting;
+    /// - after its Reconnect button, which waits 1 s before the first attempt;
+    /// - on every Mac wake, which calls the same reconnect.
+    /// Each also needs the RFCOMM handshake, so 4 s covers all three with room.
+    /// The cost is that a real "Disconnected" shows about 4 s late.
+    static let defaultConnectionSettle: TimeInterval = 4
+
+    /// How long a "Disconnected" announcement is held. If the earbuds are back
+    /// inside it, nothing is shown, neither "Disconnected" nor the "Connected"
+    /// that would follow: the reconnect was J-Buds' own (see
+    /// `defaultConnectionSettle`) or a blip. A clean J-Buds quit posts a
+    /// disconnected state a moment before the notch learns the app is gone
+    /// (bridge.md); the quit, and `stop()`, cancel the hold. "Connected" is
+    /// announced only when no hold was pending: after a "Disconnected" that was
+    /// shown, or on a first connect while J-Buds was already running with the
+    /// earbuds away.
     let connectionSettle: TimeInterval
     @ObservationIgnored private let transport: JBudsTransport
     @ObservationIgnored private let locator: JBudsAppLocator
@@ -275,7 +289,7 @@ final class JBudsManager {
         },
         launchDelay: TimeInterval = 1.5,
         pendingBound: TimeInterval = 15,
-        connectionSettle: TimeInterval = 1,
+        connectionSettle: TimeInterval = JBudsManager.defaultConnectionSettle,
         hud: @escaping @MainActor (JBudsHUDEvent) -> Void
     ) {
         self.transport = transport
@@ -453,7 +467,8 @@ final class JBudsManager {
         disconnectAnnouncement = nil
         switch connection {
         case .connected:
-            // A reconnect inside the settle delay cancelled a disconnect nobody saw.
+            // A reconnect inside the hold cancelled a disconnect nobody saw, so
+            // there is nothing to undo: show nothing.
             guard !hadPendingDisconnect, Defaults[.jbudsShowHUD] else { return }
             hud(.connection(.connected))
         case .disconnected:
