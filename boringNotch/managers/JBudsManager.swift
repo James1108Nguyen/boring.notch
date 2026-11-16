@@ -175,6 +175,31 @@ private final class RunningObservation {
     }
 }
 
+// MARK: - HUD events
+
+/// What the closed-notch HUD announces: a confirmed mode change or a connection
+/// change. Both are `.earbuds` sneak peeks; the value tells them apart (see
+/// `JBudsHUD.connectedValue`).
+enum JBudsHUDEvent: Equatable, Sendable {
+    case mode(JBudsNoiseMode)
+    case connection(JBudsConnectionEvent)
+
+    var sneakValue: CGFloat {
+        switch self {
+        case .mode(let mode): CGFloat(mode.rawValue)
+        case .connection(.connected): JBudsHUD.connectedValue
+        case .connection(.disconnected): JBudsHUD.disconnectedValue
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .mode(let mode): mode.symbolName
+        case .connection: JBudsSlotPresentation.earbudsSymbol
+        }
+    }
+}
+
 // MARK: - Manager
 
 @MainActor
@@ -183,10 +208,9 @@ final class JBudsManager {
     /// The HUD is the earbuds sneak-peek event; the coordinator presents it.
     static let shared = JBudsManager(
         transport: DistributedJBudsTransport(), locator: WorkspaceJBudsAppLocator(),
-        hud: { mode in
+        hud: { event in
             NotchUIEventBus.events.send(
-                .sneakPeek(
-                    type: .earbuds, value: CGFloat(mode.rawValue), icon: mode.symbolName))
+                .sneakPeek(type: .earbuds, value: event.sneakValue, icon: event.icon))
         })
 
     enum Availability: Equatable {
@@ -216,9 +240,15 @@ final class JBudsManager {
     let launchDelay: TimeInterval
     /// The longest `externalPending` can last without a closing broadcast.
     let pendingBound: TimeInterval
+    /// How long a "Disconnected" announcement waits before it is shown. A clean
+    /// J-Buds quit posts a disconnected state a moment before the notch learns
+    /// the app is gone (bridge.md), and that must not read as the earbuds
+    /// disconnecting; the quit cancels the wait. A reconnect inside it cancels
+    /// it too, so a blip shows nothing.
+    let connectionSettle: TimeInterval
     @ObservationIgnored private let transport: JBudsTransport
     @ObservationIgnored private let locator: JBudsAppLocator
-    @ObservationIgnored private let hud: @MainActor (JBudsNoiseMode) -> Void
+    @ObservationIgnored private let hud: @MainActor (JBudsHUDEvent) -> Void
 
     @ObservationIgnored private var isStarted = false
     @ObservationIgnored private var stateToken: AnyObject?
@@ -233,6 +263,7 @@ final class JBudsManager {
     /// broadcast already brought the notch to `.running`, that is not an error.
     @ObservationIgnored private var probeRequestID: String?
     @ObservationIgnored private var externalPendingExpiry: Task<Void, Never>?
+    @ObservationIgnored private var disconnectAnnouncement: Task<Void, Never>?
     @ObservationIgnored private var settingCancellable: AnyCancellable?
 
     init(
@@ -244,13 +275,15 @@ final class JBudsManager {
         },
         launchDelay: TimeInterval = 1.5,
         pendingBound: TimeInterval = 15,
-        hud: @escaping @MainActor (JBudsNoiseMode) -> Void
+        connectionSettle: TimeInterval = 1,
+        hud: @escaping @MainActor (JBudsHUDEvent) -> Void
     ) {
         self.transport = transport
         self.locator = locator
         self.replyTimeout = replyTimeout
         self.launchDelay = launchDelay
         self.pendingBound = pendingBound
+        self.connectionSettle = connectionSettle
         self.hud = hud
     }
 
@@ -386,7 +419,9 @@ final class JBudsManager {
             "state received uuid=\(message.uuid ?? "broadcast", privacy: .public) mode=\(message.state.noiseMode.map(String.init) ?? "nil", privacy: .public) pending=\(message.pending, privacy: .public) ours=\(ours, privacy: .public)"
         )
 
-        guard case .updated(let announce) = inbox.accept(message, ownRequestIDs: ownRequestIDs)
+        guard
+            case .updated(let announce, let connection) = inbox.accept(
+                message, ownRequestIDs: ownRequestIDs)
         else { return }
 
         if let uuid = message.uuid {
@@ -404,7 +439,36 @@ final class JBudsManager {
             pendingTarget = nil
             pendingRequestID = nil
         }
-        if let mode = announce, Defaults[.jbudsShowHUD] { hud(mode) }
+        // One announcement per message; the inbox already made them exclusive.
+        if let connection {
+            announceConnection(connection)
+        } else if let mode = announce, Defaults[.jbudsShowHUD] {
+            hud(.mode(mode))
+        }
+    }
+
+    private func announceConnection(_ connection: JBudsConnectionEvent) {
+        let hadPendingDisconnect = disconnectAnnouncement != nil
+        disconnectAnnouncement?.cancel()
+        disconnectAnnouncement = nil
+        switch connection {
+        case .connected:
+            // A reconnect inside the settle delay cancelled a disconnect nobody saw.
+            guard !hadPendingDisconnect, Defaults[.jbudsShowHUD] else { return }
+            hud(.connection(.connected))
+        case .disconnected:
+            let settle = connectionSettle
+            disconnectAnnouncement = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(settle))
+                guard !Task.isCancelled, let self else { return }
+                self.disconnectAnnouncement = nil
+                // Still the case after the wait: J-Buds up and the earbuds away.
+                guard self.availability == .running, self.state?.connected == false,
+                    Defaults[.jbudsShowHUD]
+                else { return }
+                self.hud(.connection(.disconnected))
+            }
+        }
     }
 
     private func setExternalPending(_ pending: Bool) {
@@ -452,6 +516,8 @@ final class JBudsManager {
         probeRequestID = nil
         externalPendingExpiry?.cancel()
         externalPendingExpiry = nil
+        disconnectAnnouncement?.cancel()
+        disconnectAnnouncement = nil
         externalPending = false
         pendingRequestID = nil
         deadlines.values.forEach { $0.cancel() }

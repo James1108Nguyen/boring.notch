@@ -15,6 +15,12 @@ import AppKit
 import SwiftUI
 
 enum JBudsHUD {
+    /// The earbuds sneak peek's `value` is a mode's raw value (0 to 2) for a
+    /// mode HUD. A connection HUD uses values that cannot be a mode, so the
+    /// same `.earbuds` type carries both without a new rendering path.
+    static let connectedValue: CGFloat = 10
+    static let disconnectedValue: CGFloat = 11
+
     /// The OSD's left and right wings are 100 pt for every stock type.
     private static let stockWingWidth: CGFloat = 100
 
@@ -30,17 +36,31 @@ enum JBudsHUD {
     /// `InlineOSD` shrink when not hovered + 2 of slack.
     static func inlineWingWidth(for type: SneakContentType) -> CGFloat {
         guard type == .earbuds else { return stockWingWidth }
-        let longest = JBudsNoiseMode.allCases
-            .map { ($0.label as NSString).size(withAttributes: [.font: titleFont]).width }
+        let titles = JBudsNoiseMode.allCases.map(\.label) + ["Connected", "Disconnected"]
+        let longest = titles
+            .map { ($0 as NSString).size(withAttributes: [.font: titleFont]).width }
             .max() ?? 0
         return ceil(20 + 5 + longest + 12 + 2)
     }
 
-    /// The mode label for the HUD's `value` (the mode's raw value), or
-    /// "Earbuds" for a value that is no mode.
+    /// The left wing's text for the HUD's `value`: the mode's label for a mode,
+    /// "Connected" / "Disconnected" for a connection value, else "Earbuds".
     static func title(forValue value: CGFloat) -> String {
         guard value.isFinite else { return "Earbuds" }
+        if value == connectedValue { return "Connected" }
+        if value == disconnectedValue { return "Disconnected" }
         return JBudsNoiseMode(rawValue: Int(value))?.label ?? "Earbuds"
+    }
+
+    /// The glyph is dimmed for "Disconnected", like the slot's unavailable state.
+    static func glyphOpacity(forValue value: CGFloat) -> Double {
+        value == disconnectedValue ? JBudsSlotPresentation.dimmedOpacity : 1
+    }
+
+    /// The right wing's text: the battery for a mode or "Connected", nothing for
+    /// "Disconnected".
+    static func detailText(forValue value: CGFloat, state: JBudsState?) -> String {
+        value == disconnectedValue ? "" : batteryText(state)
     }
 
     /// "L 100 · R 100", "R 96" when the left is unknown, "" when both are.

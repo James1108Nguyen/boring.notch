@@ -25,7 +25,7 @@ struct SystemEventIndicatorModifier: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Spacer()
-                Text(JBudsHUD.batteryText(JBudsManager.shared.state))
+                Text(JBudsHUD.detailText(forValue: value, state: JBudsManager.shared.state))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.gray)
                     .lineLimit(1)

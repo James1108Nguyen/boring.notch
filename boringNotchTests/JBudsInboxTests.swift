@@ -60,10 +60,14 @@ final class JBudsInboxTests: XCTestCase {
     func testReconnectDoesNotAnnounce() {
         var inbox = JBudsInbox()
         _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
+        // No mode is announced on a disconnect or a reconnect; those are the
+        // connection events' job (see "Connection events" below).
         XCTAssertEqual(
-            inbox.accept(message(connected: false), ownRequestIDs: []), .updated(announce: nil))
+            inbox.accept(message(connected: false), ownRequestIDs: []),
+            .updated(announce: nil, connection: .disconnected))
         XCTAssertEqual(
-            inbox.accept(message(mode: 2), ownRequestIDs: []), .updated(announce: nil))
+            inbox.accept(message(mode: 2), ownRequestIDs: []),
+            .updated(announce: nil, connection: .connected))
     }
 
     func testForeignReplyIsIgnored() {
@@ -115,5 +119,88 @@ final class JBudsInboxTests: XCTestCase {
         // The confirmed mode is gone too: the next message must not announce.
         XCTAssertEqual(
             inbox.accept(message(mode: 2), ownRequestIDs: []), .updated(announce: nil))
+    }
+
+    // MARK: Connection events
+
+    func testConnectAfterDisconnectAnnouncesConnected() {
+        var inbox = JBudsInbox()
+        _ = inbox.accept(message(connected: false), ownRequestIDs: [])
+        XCTAssertEqual(
+            inbox.accept(message(mode: 1), ownRequestIDs: []),
+            .updated(announce: nil, connection: .connected))
+    }
+
+    func testDisconnectAnnouncesDisconnected() {
+        var inbox = JBudsInbox()
+        _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
+        XCTAssertEqual(
+            inbox.accept(message(connected: false), ownRequestIDs: []),
+            .updated(announce: nil, connection: .disconnected))
+    }
+
+    func testConnectionIsAnnouncedOncePerFlip() {
+        var inbox = JBudsInbox()
+        _ = inbox.accept(message(mode: 1, batteryLeft: 95), ownRequestIDs: [])
+        // A battery change, a repeat, and a reply carrying the same state: no flip.
+        XCTAssertEqual(
+            inbox.accept(message(mode: 1, batteryLeft: 90), ownRequestIDs: []),
+            .updated(announce: nil))
+        XCTAssertEqual(
+            inbox.accept(message(uuid: "A", mode: 1), ownRequestIDs: ["A"]),
+            .updated(announce: nil))
+        XCTAssertEqual(
+            inbox.accept(message(connected: false), ownRequestIDs: []),
+            .updated(announce: nil, connection: .disconnected))
+        XCTAssertEqual(
+            inbox.accept(message(connected: false), ownRequestIDs: []), .updated(announce: nil))
+        XCTAssertEqual(
+            inbox.accept(message(uuid: "B", connected: false), ownRequestIDs: ["B"]),
+            .updated(announce: nil))
+    }
+
+    func testFirstMessageNeverAnnouncesConnection() {
+        for connected in [true, false] {
+            var inbox = JBudsInbox()
+            XCTAssertEqual(
+                inbox.accept(message(connected: connected, mode: connected ? 1 : nil), ownRequestIDs: []),
+                .updated(announce: nil), "first message, connected: \(connected)")
+        }
+    }
+
+    func testQuitResetLaunchDoesNotAnnounceConnection() {
+        for connected in [true, false] {
+            var inbox = JBudsInbox()
+            _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
+            // J-Buds quits (the manager resets), then launches and posts its first
+            // message. Whatever it says, it is not a flip.
+            inbox.reset()
+            XCTAssertEqual(
+                inbox.accept(message(connected: connected, mode: connected ? 2 : nil), ownRequestIDs: []),
+                .updated(announce: nil), "first message after launch, connected: \(connected)")
+        }
+    }
+
+    func testIgnoredMessageDoesNotMoveTheConnection() {
+        var inbox = JBudsInbox()
+        _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
+        XCTAssertEqual(inbox.accept(message(uuid: "X", connected: false), ownRequestIDs: []), .ignored)
+        // Had the foreign reply counted, this would be a "connected" flip.
+        XCTAssertEqual(
+            inbox.accept(message(mode: 1), ownRequestIDs: []), .updated(announce: nil))
+    }
+
+    func testConnectionEventWinsOverModeChangeInTheSameMessage() {
+        var inbox = JBudsInbox()
+        _ = inbox.accept(message(mode: 1), ownRequestIDs: [])
+        _ = inbox.accept(message(connected: false), ownRequestIDs: [])
+        // The earbuds come back in a different mode: only "connected" is announced,
+        // the mode HUD does not fire as well.
+        XCTAssertEqual(
+            inbox.accept(message(mode: 2), ownRequestIDs: []),
+            .updated(announce: nil, connection: .connected))
+        // The new mode is the baseline: the next change announces normally.
+        XCTAssertEqual(
+            inbox.accept(message(mode: 0), ownRequestIDs: []), .updated(announce: .off))
     }
 }

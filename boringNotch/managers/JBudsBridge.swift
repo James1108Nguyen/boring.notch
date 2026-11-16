@@ -203,16 +203,25 @@ struct JBudsRequest: Encodable, Equatable, Sendable {
 
 // MARK: - Inbox
 
+/// The earbuds connected to or disconnected from the Mac while J-Buds was running.
+enum JBudsConnectionEvent: Equatable, Sendable {
+    case connected, disconnected
+}
+
 /// Folds incoming state messages into what the notch shows, and decides when
-/// a mode change deserves an announcement (the closed-notch HUD). Pure, so the
-/// rules can be tested without a notification center.
+/// a mode change or a connection change deserves an announcement (the
+/// closed-notch HUD). Pure, so the rules can be tested without a notification
+/// center.
 struct JBudsInbox: Equatable {
     enum Outcome: Equatable {
         /// A reply to a request this app did not make; nothing changed.
         case ignored
         /// The state was applied. `announce` is set only when J-Buds confirmed
-        /// a different mode than the one confirmed before.
-        case updated(announce: JBudsNoiseMode?)
+        /// a different mode than the one confirmed before. `connection` is set
+        /// only when `connected` flipped between two messages seen since the
+        /// last reset; never on the first one. If both would apply to one
+        /// message, `connection` wins and `announce` is nil.
+        case updated(announce: JBudsNoiseMode?, connection: JBudsConnectionEvent? = nil)
     }
 
     private(set) var state: JBudsState?
@@ -221,6 +230,9 @@ struct JBudsInbox: Equatable {
     /// The last mode J-Buds confirmed while connected; nil until the first one
     /// and after a disconnect, so a first message or a reconnect never announces.
     private var confirmedMode: JBudsNoiseMode?
+    /// `connected` of the last accepted message; nil until the first one and
+    /// after `reset()`, so J-Buds' start, launch or quit is never a "flip".
+    private var lastConnected: Bool?
 
     /// `ownRequestIDs` are the uuids of requests this app has posted. A reply
     /// with any other uuid is a ledger replay for another client and can be
@@ -236,15 +248,26 @@ struct JBudsInbox: Equatable {
             lastError = message.errorMessage ?? message.error
         }
 
-        guard message.state.connected else {
-            confirmedMode = nil
-            return .updated(announce: nil)
+        let connected = message.state.connected
+        var connection: JBudsConnectionEvent?
+        if let was = lastConnected, was != connected {
+            connection = connected ? .connected : .disconnected
         }
-        guard !pending, let mode = message.state.mode else { return .updated(announce: nil) }
+        lastConnected = connected
 
+        guard connected else {
+            confirmedMode = nil
+            return .updated(announce: nil, connection: connection)
+        }
+        guard !pending, let mode = message.state.mode else {
+            return .updated(announce: nil, connection: connection)
+        }
+
+        // The mode is the baseline either way; a connection event takes the
+        // message's one announcement.
         let announce = confirmedMode.flatMap { $0 != mode ? mode : nil }
         confirmedMode = mode
-        return .updated(announce: announce)
+        return .updated(announce: connection == nil ? announce : nil, connection: connection)
     }
 
     /// J-Buds quit: forget everything.

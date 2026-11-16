@@ -36,7 +36,7 @@ struct InlineOSD: View {
 
             HStack {
                 if type == .earbuds {
-                    Text(JBudsHUD.batteryText(JBudsManager.shared.state))
+                    Text(JBudsHUD.detailText(forValue: value, state: JBudsManager.shared.state))
                         .font(.caption)
                         .foregroundStyle(.gray)
                         .lineLimit(1)

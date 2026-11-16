@@ -44,6 +44,7 @@ struct OSDIconView: View {
                 .contentTransition(.interpolate)
                 .frame(width: 20, height: 15)
                 .foregroundStyle(.white)
+                .opacity(JBudsHUD.glyphOpacity(forValue: value))
         default:
             EmptyView()
         }
