@@ -14,6 +14,7 @@ import SwiftUI
 
 struct EarbudsSettingsView: View {
     @Default(.jbudsIntegration) private var integrationEnabled
+    @Default(.jbudsShowHUD) private var showHUD
     @Default(.musicControlSlots) private var musicControlSlots
     @Default(.musicControlSlotLimit) private var musicControlSlotLimit
 
@@ -95,6 +96,15 @@ struct EarbudsSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Defaults.Toggle(key: .jbudsShowConnection) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Show when the earbuds connect or disconnect")
+                    Text("Off by default: J-Buds shows its own card.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!showHUD)
             LabeledContent {
                 if inControlRow {
                     Text("In the control row")
