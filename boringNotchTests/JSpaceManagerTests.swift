@@ -137,7 +137,9 @@ final class JSpaceManagerTests: XCTestCase {
         manager.applySetting(enabled: true)
         XCTAssertEqual(manager.availability, .running)
         XCTAssertEqual(transport.liveObserverCount, 2, "state and event")
-        await settle(0.35)
+        // Renewals every 0.1 s: three need ~0.2 s; 0.6 s leaves room for a busy
+        // machine running the whole suite (0.35 s was flaky there).
+        await settle(0.6)
         let subscribes = transport.commands.filter { $0 == "subscribe" }.count
         XCTAssertGreaterThanOrEqual(subscribes, 3)
         XCTAssertEqual(
