@@ -15,14 +15,25 @@ struct BoringHeader: View {
     @StateObject var shelfState = ShelfStateViewModel.shared
     var body: some View {
         HStack(spacing: 0) {
-            HStack {
-                if (!shelfState.isEmpty || coordinator.alwaysShowTabs) && Defaults[.boringShelf] {
+            HStack(spacing: 0) {
+                if JSpaceNotchTab.showsTabBar(
+                    stockCondition: (!shelfState.isEmpty || coordinator.alwaysShowTabs) && Defaults[.boringShelf],
+                    systemEnabled: JSpaceNotchTab.isEnabled(
+                        integration: Defaults[.jspaceIntegration], showTab: Defaults[.jspaceShowTab])
+                ) {
                     TabSelectionView()
-                } else if vm.notchState == .open {
-                    EmptyView()
+                        .fixedSize()
+                }
+                if vm.notchState == .open {
+                    // Ends at the camera; gets what the tabs leave.
+                    JSpaceHeaderStats(side: .left)
+                        .padding(.horizontal, 2)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // minWidth 0: both wings always split the width evenly, so the
+            // black centre stays over the camera whatever the wings hold.
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .opacity(vm.notchState == .closed ? 0 : 1)
             .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)
@@ -47,6 +58,10 @@ struct BoringHeader: View {
                         )
                             .transition(.scale(scale: 0.8).combined(with: .opacity))
                     } else {
+                        // Starts at the camera; gets what the buttons leave.
+                        JSpaceHeaderStats(side: .right)
+                            .padding(.horizontal, 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if Defaults[.showMirror] && coordinator.currentView == .home {
                             Button(action: {
                                 vm.toggleCameraPreview()
@@ -99,7 +114,7 @@ struct BoringHeader: View {
                 }
             }
             .font(.system(.headline, design: .rounded))
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
             .opacity(vm.notchState == .closed ? 0 : 1)
             .blur(radius: vm.notchState == .closed ? 20 : 0)
             .zIndex(2)

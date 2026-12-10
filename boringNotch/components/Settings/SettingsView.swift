@@ -20,6 +20,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case mirror
     case battery
     case earbuds
+    case jspace
     case osd
     case notifications
     case shortcuts
@@ -44,6 +45,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .mirror: "Mirror"
         case .battery: "Battery"
         case .earbuds: "Earbuds"
+        case .jspace: "JSpace"
         case .osd: "OSD"
         case .notifications: "Notifications"
         case .shortcuts: "Shortcuts"
@@ -63,6 +65,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .mirror: .system("video")
         case .battery: .system("battery.100.bolt")
         case .earbuds: .system("airpods.pro")
+        case .jspace: .system("cpu")
         case .osd: .system("dial.medium.fill")
         case .notifications: .system("bell.badge")
         case .shortcuts: .system("keyboard")
@@ -118,6 +121,8 @@ struct SettingsView: View {
                     BatterySettingsView()
                 case .earbuds:
                     EarbudsSettingsView()
+                case .jspace:
+                    JSpaceSettingsView()
                 case .shelf:
                     ShelfSettingsView()
                 case .mirror:

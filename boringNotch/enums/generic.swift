@@ -23,6 +23,8 @@ enum NotchViews {
     case shelf
     /// Only reachable when Settings › Notch puts the analyzer on its own tab.
     case analyzer
+    /// Only reachable while the JSpace integration and its System tab are on.
+    case system
 }
 
 enum DownloadIndicatorStyle: String, Defaults.Serializable {

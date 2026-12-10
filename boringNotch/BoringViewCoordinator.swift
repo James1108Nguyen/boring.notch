@@ -19,6 +19,8 @@ enum SneakContentType {
     case battery
     case download
     case earbuds
+    /// A JSpace event (RAM pressure, low disk, dev port…); see JSpaceNotch.swift.
+    case systemAlert
 }
 
 struct SneakPeekState {
@@ -230,15 +232,16 @@ final class BoringViewCoordinator: ObservableObject {
     private var sneakPeekTasks: [String: Task<Void, Never>] = [:]
 
     nonisolated static func sneakPeekAllowed(type: SneakContentType, osdReplacement: Bool) -> Bool {
-        type == .music || type == .earbuds || osdReplacement
+        type == .music || type == .earbuds || type == .systemAlert || osdReplacement
     }
 
     func toggleSneakPeek(
         status: Bool, type: SneakContentType, duration: TimeInterval = 1.5, value: CGFloat = 0,
         icon: String = "", accent: Color? = nil, targetScreenUUID: String? = nil
     ) {
-        // The earbuds HUD is governed by `jbudsShowHUD` (checked by the manager),
-        // not by the OSD replacement setting.
+        // The earbuds HUD is governed by `jbudsShowHUD` and JSpace alerts by
+        // `jspaceShowAlerts` (checked by their managers), not by the OSD
+        // replacement setting.
         guard Self.sneakPeekAllowed(type: type, osdReplacement: Defaults[.osdReplacement]) else {
             return
         }
