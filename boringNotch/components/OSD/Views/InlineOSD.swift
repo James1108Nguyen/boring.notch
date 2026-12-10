@@ -21,21 +21,28 @@ struct InlineOSD: View {
             HStack(spacing: 5) {
                 OSDIconView(eventType: type, icon: icon, value: value, accent: accent)
 
-                Text(type == .earbuds ? JBudsHUD.title(forValue: value) : osdTypeName(type))
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .allowsTightening(true)
-                    .contentTransition(.numericText())
+                if type == .systemAlert {
+                    JSpaceAlertTitle()
+                } else {
+                    Text(type == .earbuds ? JBudsHUD.title(forValue: value) : osdTypeName(type))
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .contentTransition(.numericText())
+                }
             }
-            .frame(width: JBudsHUD.inlineWingWidth(for: type) - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.notchSize.height - (hoverAnimation ? 0 : 12), alignment: .leading)
+            .frame(width: SneakWingWidth.inline(for: type) - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.notchSize.height - (hoverAnimation ? 0 : 12), alignment: .leading)
 
             Rectangle()
                 .fill(.black)
                 .frame(width: vm.closedNotchSize.width - 20)
 
             HStack {
-                if type == .earbuds {
+                if type == .systemAlert {
+                    JSpaceAlertDetail()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else if type == .earbuds {
                     Text(JBudsHUD.detailText(forValue: value, state: JBudsManager.shared.state))
                         .font(.caption)
                         .foregroundStyle(.gray)
@@ -82,7 +89,7 @@ struct InlineOSD: View {
                 }
             }
             .padding(.trailing, 4)
-            .frame(width: JBudsHUD.inlineWingWidth(for: type) - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.closedNotchSize.height - (hoverAnimation ? 0 : 12), alignment: .center)
+            .frame(width: SneakWingWidth.inline(for: type) - (hoverAnimation ? 0 : 12) + gestureProgress / 2, height: vm.closedNotchSize.height - (hoverAnimation ? 0 : 12), alignment: .center)
         }
         .frame(height: vm.closedNotchSize.height + (hoverAnimation ? 8 : 0), alignment: .center)
     }

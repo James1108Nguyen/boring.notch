@@ -182,6 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         BetterDisplayManager.shared.stopObserving()
         MainActor.assumeIsolated { JBudsManager.shared.stop() }
+        // Ends JSpace's lease at once, so its menu-bar items come back.
+        MainActor.assumeIsolated { JSpaceManager.shared.stop() }
         LunarManager.shared.stopListening()
         LunarManager.shared.configureLunarOSD(hide: false)
         XPCHelperClient.shared.stopMonitoringAccessibilityAuthorization()
@@ -357,6 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // notch windows have been created/cleaned up
         coordinator.applyOSDSources()
         JBudsManager.shared.applySetting()
+        JSpaceManager.shared.applySetting()
     }
 
     private func migrateDisplayModeIfNeeded() {

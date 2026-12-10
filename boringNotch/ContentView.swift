@@ -22,6 +22,8 @@ struct ContentView: View {
     @ObservedObject var brightnessManager = BrightnessManager.shared
     @ObservedObject var volumeManager = VolumeManager.shared
     @ObservedObject var notificationManager = SystemNotificationManager.shared
+    /// @Observable; read in `liveActivities`, so the stack follows it.
+    private let jspaceManager = JSpaceManager.shared
     /// Which entry of the closed-notch activity stack is on top.
     @State private var activityIndex: Int = 0
     @State private var hoverTask: Task<Void, Never>?
@@ -46,6 +48,9 @@ struct ContentView: View {
     @Default(.showSpectrumAnalyzer) private var showSpectrumAnalyzer
 
     @Default(.showNotHumanFace) var showNotHumanFace
+    @Default(.jspaceShowIndicators) private var jspaceShowIndicators
+    @Default(.jspaceClosedMetrics) private var jspaceClosedMetrics
+    @Default(.jspaceClosedArrangement) private var jspaceClosedArrangement
 
     // Use standardized animations from StandardAnimations enum
     private let animationSpring = StandardAnimations.interactive
@@ -123,6 +128,15 @@ struct ContentView: View {
         // activity is turned off — otherwise the peek never appears.
         if musicIsShowing || showingInlineMusicPeek {
             items.append(.music)
+        }
+
+        // Last, so music and notifications keep the front; the stats are a
+        // swipe away, or shown alone when nothing else is on.
+        // `jspaceManager.state` is nil unless the integration is on and fresh.
+        if JSpaceIndicatorLayout.isVisible(
+            enabled: jspaceShowIndicators, connected: jspaceManager.isConnected,
+            hasState: jspaceManager.state != nil, metrics: jspaceClosedMetrics) {
+            items.append(.systemStats)
         }
 
         return items
@@ -229,6 +243,13 @@ struct ContentView: View {
                 if showingInlineMusicPeek {
                     chinWidth += 2 * inlineMusicPeekLabelWidth
                 }
+            case .systemStats:
+                // Matches JSpaceStatsLiveActivity: two wings (+2 pt inset
+                // each) around the centre, which is the music pill's centre.
+                chinWidth = musicActivityBaseCenterWidth
+                    + 2 * (JSpaceIndicatorLayout.closedWingWidth(
+                    jspaceClosedMetrics, jspaceClosedArrangement,
+                    maxWingWidth: JSpaceIndicatorLayout.maxClosedWingWidth(centerWidth: musicActivityBaseCenterWidth)) + 2) + 20
             }
         } else if !coordinator.expandingView.show && vm.notchState == .closed
             && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace]
@@ -472,6 +493,11 @@ struct ContentView: View {
                               case .music:
                                   MusicLiveActivity()
                                       .frame(alignment: .center)
+                              case .systemStats:
+                                  JSpaceStatsLiveActivity(
+                                      height: displayClosedNotchHeight,
+                                      centerWidth: musicActivityBaseCenterWidth
+                                  )
                               }
                           }
                       } else if !coordinator.expandingView.show && vm.notchState == .closed && (!musicManager.isPlaying && musicManager.isPlayerIdle) && Defaults[.showNotHumanFace] && !vm.hideOnClosed {
@@ -578,6 +604,12 @@ struct ContentView: View {
                                 horizontalMediaGestureFeedback: horizontalMediaGestureFeedback,
                                 isHoveringMusicArea: $isHoveringMusicArea
                             )
+                        case .system:
+                            JSpaceSystemPageContainer(
+                                albumArtNamespace: albumArtNamespace,
+                                horizontalMediaGestureFeedback: horizontalMediaGestureFeedback,
+                                isHoveringMusicArea: $isHoveringMusicArea
+                            )
                         }
                     }
                 }
@@ -671,9 +703,15 @@ struct ContentView: View {
     /// hardware is, and keeps liveActivityEdgeMargin in play so content
     /// clears the bezel — the inline path had dropped it entirely.
     private var musicActivityCenterWidth: CGFloat {
-        let margin = vm.closedNotchSize.width - 4 + (2 * liveActivityEdgeMargin)
+        let margin = musicActivityBaseCenterWidth
         guard showingInlineMusicPeek else { return margin }
         return margin + (2 * inlineMusicPeekLabelWidth)
+    }
+
+    /// The music pill's centre without the inline peek; JSpace's indicators
+    /// use the same centre so both clear the camera cutout alike.
+    private var musicActivityBaseCenterWidth: CGFloat {
+        vm.closedNotchSize.width - 4 + (2 * liveActivityEdgeMargin)
     }
 
     /// Space reserved for the title (left of the cutout) and artist (right).
