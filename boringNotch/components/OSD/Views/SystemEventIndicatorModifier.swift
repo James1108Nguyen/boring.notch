@@ -19,7 +19,11 @@ struct SystemEventIndicatorModifier: View {
     var body: some View {
         HStack(spacing: 14) {
             OSDIconView(eventType: eventType, icon: icon, value: value, accent: accent)
-            if eventType == .earbuds {
+            if eventType == .systemAlert {
+                JSpaceAlertTitle(font: .system(size: 12, weight: .medium))
+                Spacer()
+                JSpaceAlertDetail(font: .system(size: 12, weight: .medium))
+            } else if eventType == .earbuds {
                 Text(JBudsHUD.title(forValue: value))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.white)

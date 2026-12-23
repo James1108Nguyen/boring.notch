@@ -35,6 +35,8 @@ extension Defaults.Keys {
     /// Off by default: nothing changes until the user opts in.
     static let jbudsIntegration = Key<Bool>("jbudsIntegration", default: false)
     static let jbudsShowHUD = Key<Bool>("jbudsShowHUD", default: true)
+    /// Off by default: J-Buds shows its own connect card. Needs `jbudsShowHUD` too.
+    static let jbudsShowConnection = Key<Bool>("jbudsShowConnection", default: false)
 }
 
 // MARK: - Transport
@@ -461,6 +463,11 @@ final class JBudsManager {
         }
     }
 
+    /// Connect/disconnect HUDs need both the master HUD switch and their own.
+    private var showsConnectionHUD: Bool {
+        Defaults[.jbudsShowHUD] && Defaults[.jbudsShowConnection]
+    }
+
     private func announceConnection(_ connection: JBudsConnectionEvent) {
         let hadPendingDisconnect = disconnectAnnouncement != nil
         disconnectAnnouncement?.cancel()
@@ -469,7 +476,7 @@ final class JBudsManager {
         case .connected:
             // A reconnect inside the hold cancelled a disconnect nobody saw, so
             // there is nothing to undo: show nothing.
-            guard !hadPendingDisconnect, Defaults[.jbudsShowHUD] else { return }
+            guard !hadPendingDisconnect, showsConnectionHUD else { return }
             hud(.connection(.connected))
         case .disconnected:
             let settle = connectionSettle
@@ -479,7 +486,7 @@ final class JBudsManager {
                 self.disconnectAnnouncement = nil
                 // Still the case after the wait: J-Buds up and the earbuds away.
                 guard self.availability == .running, self.state?.connected == false,
-                    Defaults[.jbudsShowHUD]
+                    self.showsConnectionHUD
                 else { return }
                 self.hud(.connection(.disconnected))
             }

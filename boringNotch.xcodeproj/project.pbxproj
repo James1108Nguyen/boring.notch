@@ -127,6 +127,11 @@
 		AA09JBB12E7A0001 /* JBudsBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA09JBB22E7A0001 /* JBudsBridge.swift */; };
 		AA09JBM12E7A0001 /* JBudsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA09JBM22E7A0001 /* JBudsManager.swift */; };
 		AA09JBV12E7A0001 /* JBudsNoiseControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA09JBV22E7A0001 /* JBudsNoiseControl.swift */; };
+		AA10JSB12E7A0001 /* JSpaceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10JSB22E7A0001 /* JSpaceBridge.swift */; };
+		AA10JSM12E7A0001 /* JSpaceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10JSM22E7A0001 /* JSpaceManager.swift */; };
+		AA10JSD12E7A0001 /* JSpaceDisplaySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10JSD22E7A0001 /* JSpaceDisplaySettings.swift */; };
+		AA10JSN12E7A0001 /* JSpaceNotch.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10JSN22E7A0001 /* JSpaceNotch.swift */; };
+		AA10JSP12E7A0001 /* JSpaceSystemPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA10JSP22E7A0001 /* JSpaceSystemPage.swift */; };
 		AA07ARM12E7A0001 /* AudioRouteManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA07ARM22E7A0001 /* AudioRouteManager.swift */; };
 		AFA82F21304B406590337862 /* ShelfContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = E49B58CAC648403F864E6D78 /* ShelfContextMenu.swift */; };
 		B141C2412CA5F53F00AC8CC8 /* SparkleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B141C2402CA5F53E00AC8CC8 /* SparkleView.swift */; };
@@ -303,6 +308,11 @@
 		AA09JBB22E7A0001 /* JBudsBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JBudsBridge.swift; sourceTree = "<group>"; };
 		AA09JBM22E7A0001 /* JBudsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JBudsManager.swift; sourceTree = "<group>"; };
 		AA09JBV22E7A0001 /* JBudsNoiseControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JBudsNoiseControl.swift; sourceTree = "<group>"; };
+		AA10JSB22E7A0001 /* JSpaceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSpaceBridge.swift; sourceTree = "<group>"; };
+		AA10JSM22E7A0001 /* JSpaceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSpaceManager.swift; sourceTree = "<group>"; };
+		AA10JSD22E7A0001 /* JSpaceDisplaySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSpaceDisplaySettings.swift; sourceTree = "<group>"; };
+		AA10JSN22E7A0001 /* JSpaceNotch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSpaceNotch.swift; sourceTree = "<group>"; };
+		AA10JSP22E7A0001 /* JSpaceSystemPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSpaceSystemPage.swift; sourceTree = "<group>"; };
 		AA07ARM22E7A0001 /* AudioRouteManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioRouteManager.swift; sourceTree = "<group>"; };
 		AFAD1670A870402D88BFFE47 /* AudioOutputRouteResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioOutputRouteResolver.swift; sourceTree = "<group>"; };
 		B0C26F24108F414781F79D4F /* AppleScriptControllerSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleScriptControllerSupport.swift; sourceTree = "<group>"; };
@@ -601,6 +611,9 @@
 				AA07ARM22E7A0001 /* AudioRouteManager.swift */,
 				AA09JBB22E7A0001 /* JBudsBridge.swift */,
 				AA09JBM22E7A0001 /* JBudsManager.swift */,
+				AA10JSB22E7A0001 /* JSpaceBridge.swift */,
+				AA10JSM22E7A0001 /* JSpaceManager.swift */,
+				AA10JSD22E7A0001 /* JSpaceDisplaySettings.swift */,
 				F1F2A0A200000000000000F2 /* AudioCaptureManager.swift */,
 				C1A6A2AF2D00000100000001 /* CameraSessionEngine.swift */,
 				14C08BB52C8DE42D000F8AA0 /* CalendarManager.swift */,
@@ -790,6 +803,8 @@
 				AA07CPG22E7A0001 /* CompactPages.swift */,
 				AA08NAN22E7A0001 /* NormalAnalyzer.swift */,
 				AA09JBV22E7A0001 /* JBudsNoiseControl.swift */,
+				AA10JSN22E7A0001 /* JSpaceNotch.swift */,
+				AA10JSP22E7A0001 /* JSpaceSystemPage.swift */,
 				AA04LAS22E7A0001 /* LiveActivityStack.swift */,
 				1194E8862EA6DDA7009C82D6 /* BoringNotchSkyLightWindow.swift */,
 				1160F8D72DD98230006FBB94 /* NotchShape.swift */,
@@ -1049,6 +1064,11 @@
 				AA09JBB12E7A0001 /* JBudsBridge.swift in Sources */,
 				AA09JBM12E7A0001 /* JBudsManager.swift in Sources */,
 				AA09JBV12E7A0001 /* JBudsNoiseControl.swift in Sources */,
+				AA10JSB12E7A0001 /* JSpaceBridge.swift in Sources */,
+				AA10JSM12E7A0001 /* JSpaceManager.swift in Sources */,
+				AA10JSD12E7A0001 /* JSpaceDisplaySettings.swift in Sources */,
+				AA10JSN12E7A0001 /* JSpaceNotch.swift in Sources */,
+				AA10JSP12E7A0001 /* JSpaceSystemPage.swift in Sources */,
 				AA04LAS12E7A0001 /* LiveActivityStack.swift in Sources */,
 				AA02CAM12E7A0001 /* ContactAvatarManager.swift in Sources */,
 				AA03OTP12E7A0001 /* OTPDetector.swift in Sources */,

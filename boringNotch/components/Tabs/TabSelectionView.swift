@@ -24,10 +24,21 @@ struct TabSelectionView: View {
     @ObservedObject var coordinator = BoringViewCoordinator.shared
     @Namespace var animation
     @Default(.normalAnalyzerStyle) private var analyzerStyle
+    @Default(.boringShelf) private var shelfEnabled
+    @Default(.jspaceIntegration) private var jspaceIntegration
+    @Default(.jspaceShowTab) private var jspaceShowTab
+    @Default(.jspaceShowInHeader) private var jspaceShowInHeader
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(NormalAnalyzer.tabs(for: analyzerStyle)) { tab in
-                    TabButton(label: tab.label, icon: tab.icon, selected: coordinator.currentView == tab.view) {
+            ForEach(JSpaceNotchTab.tabs(
+                analyzerStyle: analyzerStyle, shelfEnabled: shelfEnabled,
+                systemEnabled: JSpaceNotchTab.isEnabled(integration: jspaceIntegration, showTab: jspaceShowTab)
+            )) { tab in
+                    TabButton(
+                        label: tab.label, icon: tab.icon, selected: coordinator.currentView == tab.view,
+                        horizontalPadding: jspaceIntegration && jspaceShowInHeader
+                            ? JSpaceIndicatorLayout.headerTabPadding : 15
+                    ) {
                         withAnimation(.smooth) {
                             coordinator.currentView = tab.view
                         }

@@ -45,6 +45,10 @@ struct OSDIconView: View {
                 .frame(width: 20, height: 15)
                 .foregroundStyle(.white)
                 .opacity(JBudsHUD.glyphOpacity(forValue: value))
+        case .systemAlert:
+            Image(systemName: icon.isEmpty ? "exclamationmark.triangle" : icon)
+                .frame(width: 20, height: 15)
+                .foregroundStyle(accent ?? JSpaceAlertHUD.color(for: JSpaceAlertHUD.severity(forValue: value)))
         default:
             EmptyView()
         }

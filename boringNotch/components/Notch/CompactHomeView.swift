@@ -76,6 +76,10 @@ struct CompactHomeView: View {
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
+
+            // JSpace numbers: compact mode has no header to put them in.
+            JSpaceCompactStatsRow()
+                .padding(.top, 4)
         }
         .padding(.horizontal, 12)
         // Atoll's 15/3 formula assumes the player is the whole panel; here

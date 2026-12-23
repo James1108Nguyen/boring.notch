@@ -110,6 +110,7 @@ private final class FakeLocator: JBudsAppLocator {
 @MainActor
 final class JBudsManagerTests: XCTestCase {
     private var savedShowHUD = true
+    private var savedShowConnection = false
 
     private var log: EventLog!
     private var transport: FakeTransport!
@@ -120,10 +121,13 @@ final class JBudsManagerTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         savedShowHUD = Defaults[.jbudsShowHUD]
+        savedShowConnection = Defaults[.jbudsShowConnection]
         // The host app's own JBudsManager.shared follows `jbudsIntegration`, so
         // no test touches that key or `shared`: tests drive injected managers
         // and call applySetting(enabled:) with the flag.
         Defaults[.jbudsShowHUD] = true
+        // Connection HUDs are opt-in; most tests here exercise them.
+        Defaults[.jbudsShowConnection] = true
         hudCalls = []
         makeManager()
     }
@@ -132,6 +136,7 @@ final class JBudsManagerTests: XCTestCase {
         manager?.stop()
         manager = nil
         Defaults[.jbudsShowHUD] = savedShowHUD
+        Defaults[.jbudsShowConnection] = savedShowConnection
         try await super.tearDown()
     }
 
@@ -416,6 +421,18 @@ final class JBudsManagerTests: XCTestCase {
         try await pastHold()
         transport.deliver(stateJSON(mode: 1))
         XCTAssertTrue(hudCalls.isEmpty)
+    }
+
+    func testConnectionHUDOffByDefaultButModeChangeStillShows() async throws {
+        XCTAssertFalse(Defaults.Keys.jbudsShowConnection.defaultValue)
+        Defaults[.jbudsShowConnection] = false
+        startWithBaseline(mode: 1)
+        transport.deliver(stateJSON(connected: false))
+        try await pastHold()
+        transport.deliver(stateJSON(mode: 1))
+        XCTAssertTrue(hudCalls.isEmpty)
+        transport.deliver(stateJSON(mode: 2))
+        XCTAssertEqual(hudCalls, [.mode(.ambient)])
     }
 
     func testSettingTurnedOffDuringTheSettleDelaySuppressesTheDisconnectHUD() async throws {
